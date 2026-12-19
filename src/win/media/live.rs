@@ -36,15 +36,13 @@ fn live_sources() {
     thread::sleep(Duration::from_secs(3));
     let settings = Settings { sync_interval_ms: 150, ..Settings::defaults(false) };
     let watcher = PlaybackWatcher::spawn(HWND::default(), 0x8002, settings);
-    let id = |name: &str| {
-        watcher.latest().sources.into_iter().find(|s| s.label.split(" — ").next() == Some(name)).map(|s| s.id)
-    };
+    let id = |name: &str| watcher.latest().sources.into_iter().find(|s| s.app == name).map(|s| s.id);
     let a = "TaskplayFixture.Alpha";
     let b = "TaskplayFixture.Beta";
     wait_for(|| id(a).is_some() && id(b).is_some(), "both sources should appear");
     let (first, second) = (id(a), id(b));
     wait_for(
-        || watcher.latest().sources.iter().any(|s| Some(s.id) == second && s.label.contains("Beta Track 0")),
+        || watcher.latest().sources.iter().any(|s| Some(s.id) == second && s.title.contains("Beta Track 0")),
         "missing track title or unstable session ID",
     );
     let state = |name: &str| {
@@ -66,7 +64,7 @@ fn live_sources() {
     watcher.control(Button::Next, second);
     wait_for(|| state("Beta") == "Playing 1", "targeted skip");
     wait_for(
-        || watcher.latest().sources.iter().any(|s| Some(s.id) == second && s.label.contains("Beta Track 1")),
+        || watcher.latest().sources.iter().any(|s| Some(s.id) == second && s.title.contains("Beta Track 1")),
         "updated track title",
     );
     watcher.control(Button::Previous, second);
@@ -83,7 +81,10 @@ fn live_sources() {
     watcher.select(None);
     wait_for(|| watcher.latest().selected.is_none(), "automatic");
     watcher.configure(Settings { show_metadata: false, ..settings });
-    wait_for(|| watcher.latest().sources.iter().any(|s| Some(s.id) == second && s.label == b), "hide titles");
+    wait_for(
+        || watcher.latest().sources.iter().any(|s| Some(s.id) == second && s.app == b && s.title.is_empty()),
+        "hide titles",
+    );
     watcher.cycle();
     wait_for(|| watcher.latest().selected.is_some(), "cycle from automatic");
     watcher.select(second);

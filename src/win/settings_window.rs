@@ -522,7 +522,10 @@ impl Window {
                     _ if id == IDOK.0 => self.ok(),
                     _ if id == IDCANCEL.0 => self.close(),
                     ID_SYNC if code == BN_CLICKED => self.update_sync_fields(),
-                    ID_SWITCHING if code == BN_CLICKED => self.update_source_fields(),
+                    ID_SWITCHING if code == BN_CLICKED => {
+                        self.update_source_fields();
+                        self.update_sync_fields();
+                    }
                     ID_LINK if code == BN_CLICKED => unsafe {
                         ShellExecuteW(Some(self.hwnd), w!("open"), PROJECT_URL, None, None, SW_SHOWNORMAL);
                     },
@@ -781,11 +784,17 @@ impl Window {
         }
     }
 
-    /// The interval fields only matter while sync is on.
+    fn polling_enabled(&self) -> bool {
+        self.checked(ID_SYNC) || self.checked(ID_SWITCHING)
+    }
+
     fn update_sync_fields(&self) {
         let enabled = self.checked(ID_SYNC);
         unsafe {
-            for id in [ID_INTERVAL, ID_INTERVAL_SPIN, ID_PAUSE, ID_PAUSE_SPIN] {
+            for id in [ID_INTERVAL, ID_INTERVAL_SPIN] {
+                let _ = EnableWindow(self.control(id), self.polling_enabled());
+            }
+            for id in [ID_PAUSE, ID_PAUSE_SPIN] {
                 let _ = EnableWindow(self.control(id), enabled);
             }
             for id in [ID_INTERVAL_LABEL, ID_PAUSE_LABEL] {
@@ -851,7 +860,11 @@ impl Window {
                 SetBkColor(hdc, palette.field_background);
                 return LRESULT(brushes.field.0 as isize);
             }
-            let muted = matches!(id, Some(ID_INTERVAL_LABEL | ID_PAUSE_LABEL)) && !self.checked(ID_SYNC);
+            let muted = match id {
+                Some(ID_INTERVAL_LABEL) => !self.polling_enabled(),
+                Some(ID_PAUSE_LABEL) => !self.checked(ID_SYNC),
+                _ => false,
+            };
             SetTextColor(hdc, if muted { palette.muted_text } else { palette.text });
             SetBkColor(hdc, palette.background);
         }

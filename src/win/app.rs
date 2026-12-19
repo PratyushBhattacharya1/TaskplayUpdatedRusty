@@ -294,7 +294,12 @@ fn source_tip(button: Button, action: &str, state: &Snapshot, settings: Settings
     let source = &state.sources[index];
     let status = if source.playing { "Playing" } else { "Paused" };
     let mode = if state.selected.is_none() { "Automatic · " } else { "" };
-    format!("{action}\n{mode}{status} · {} of {}\n{}", index + 1, state.sources.len(), source.label)
+    format!(
+        "{action}\n{mode}{status} · {} of {}\n{}",
+        index + 1,
+        state.sources.len(),
+        source.label(settings.show_metadata)
+    )
 }
 
 impl App {
@@ -472,7 +477,7 @@ impl App {
                 append(MENU_AUTO, "Automatic (Windows default)", snapshot.selected.is_none());
                 for (i, source) in snapshot.sources.iter().enumerate() {
                     let status = if source.playing { "Playing" } else { "Paused" };
-                    let label = source.label.replace('&', "&&");
+                    let label = source.label(self.settings.get().show_metadata).replace('&', "&&");
                     let text = format!("{}. {label}\t{status}", i + 1);
                     append(MENU_SOURCE + i as u32, &text, snapshot.selected == Some(source.id));
                 }

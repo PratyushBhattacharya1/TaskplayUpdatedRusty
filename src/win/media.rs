@@ -48,10 +48,21 @@ fn key_input(key: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) -> INPUT {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Source {
     pub id: u64,
-    pub label: String,
+    pub app: String,
+    pub title: String,
     pub playing: bool,
     pub previous: bool,
     pub next: bool,
+}
+
+impl Source {
+    pub fn label(&self, show_metadata: bool) -> String {
+        if show_metadata && !self.title.is_empty() {
+            format!("{} — {}", self.app, self.title)
+        } else {
+            self.app.clone()
+        }
+    }
 }
 
 /// Only plain data crosses the thread boundary. Session objects remain on the worker.
@@ -165,7 +176,6 @@ fn watch(notify: HWND, message: u32, commands: Receiver<Command>, mut settings: 
 struct Entry {
     session: Session,
     source: Source,
-    app: String,
     refresh_label: Option<Instant>,
     pending_title: Option<Receiver<String>>,
     title_changed: Arc<AtomicBool>,
@@ -174,7 +184,13 @@ struct Entry {
 
 impl Drop for Entry {
     fn drop(&mut self) {
-        if let Some(token) = self.subscription {
+        self.unsubscribe();
+    }
+}
+
+impl Entry {
+    fn unsubscribe(&mut self) {
+        if let Some(token) = self.subscription.take() {
             let _ = self.session.RemoveMediaPropertiesChanged(token);
         }
     }
@@ -203,8 +219,7 @@ impl Entry {
         let app = app_name(&session.SourceAppUserModelId().unwrap_or_default().to_string_lossy());
         Self {
             session,
-            source: Source { id, label: app.clone(), playing: false, previous: false, next: false },
-            app,
+            source: Source { id, app, title: String::new(), playing: false, previous: false, next: false },
             refresh_label: None,
             pending_title: None,
             title_changed: Arc::default(),
@@ -226,7 +241,8 @@ impl Entry {
             }
         }
         if !settings.switching || !settings.show_metadata {
-            self.source.label.clone_from(&self.app);
+            self.unsubscribe();
+            self.source.title.clear();
             self.refresh_label = None;
             self.pending_title = None;
             return;
@@ -240,10 +256,7 @@ impl Entry {
                 Err(mpsc::TryRecvError::Disconnected) => String::new(),
             };
             self.pending_title = None;
-            self.source.label.clone_from(&self.app);
-            if !title.is_empty() {
-                self.source.label = format!("{} — {}", self.app, title);
-            }
+            self.source.title = title;
         }
         if self.title_changed.swap(false, Ordering::Relaxed)
             || self.refresh_label.is_none_or(|t| Instant::now() >= t)
@@ -382,7 +395,7 @@ impl Sessions {
 
     fn control(&self, button: Button, target: Option<u64>) {
         // Never send global keys for a stale menu or rejected targeted request.
-        if target.is_some() && target != self.selected {
+        if target != self.selected {
             return;
         }
         if self.selected.is_none() {
@@ -464,6 +477,20 @@ mod tests {
         transfer(false, |_| false, || panic!());
         transfer(true, |_| true, || panic!());
     }
+    #[test]
+    fn hidden_metadata_omits_even_cached_titles() {
+        let source = Source {
+            id: 1,
+            app: "Player".into(),
+            title: "Track".into(),
+            playing: true,
+            previous: false,
+            next: false,
+        };
+        assert_eq!(source.label(true), "Player — Track");
+        assert_eq!(source.label(false), "Player");
+    }
+
     #[test]
     fn sanitize_labels() {
         assert_eq!(app_name(r"C:\apps\MyPlayer.exe"), "MyPlayer");
