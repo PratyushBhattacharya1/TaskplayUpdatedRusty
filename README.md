@@ -1,89 +1,73 @@
-# TaskplayUpdated (Rust)
+# Taskplay for Windows
 
-![Screenshot](Taskplay.png)
+Control playback from the Windows notification area. Taskplay adds **Previous**, **Play/Pause** and **Next** icons to the system tray. It sends the same media keys as a keyboard and can follow playback changes made in other apps.
 
-Taskplay is a small utility that adds media playback controls (previous, play/pause and next) to the Windows notification area, also known as the system tray. This fork adds:
+![Taskplay media controls in the Windows notification area](Taskplay.png)
 
-- the play/pause icon follows what is actually playing, so it updates when you play or pause from somewhere else
-- each skip button can be hidden, and the skip buttons can hide themselves while nothing is playing
-- light and dark icon sets for dark and light taskbars
+## Get started
 
-This version is a rewrite of the C# / Windows Forms app in Rust. It is a single, roughly 500 KB `Taskplay.exe` with no .NET runtime to install, and it keeps its settings in the same place as before (`HKEY_CURRENT_USER\SOFTWARE\Taskplay`), so existing settings carry over.
+Taskplay runs on 64-bit Windows 10 version 1903 or later and Windows 11. The Rust version ships as a single executable and requires no .NET installation.
 
-Changes from the C# version:
+1. Get `Taskplay.exe` from [Releases](https://github.com/PratyushBhattacharya1/TaskplayUpdatedRusty/releases) when available, or download the Taskplay artifact from a [successful Windows build](https://github.com/PratyushBhattacharya1/TaskplayUpdatedRusty/actions/workflows/ci.yml).
+2. Extract the executable if needed, put it in a permanent folder and run it.
+3. Left-click an icon to control playback. Right-click any icon for **Settings** or **Exit**.
 
-- Settings take effect as soon as you press OK, without restarting the app.
-- The settings window and the right-click menu follow Windows' light or dark mode, and the window scales with each monitor's DPI.
-- The icons come back by themselves if Explorer restarts, and Taskplay keeps retrying if the taskbar isn't ready when it starts at sign-in.
-- The buttons always appear in the order previous, play/pause, next.
+If the icons are hidden, open the tray overflow menu (**^**) and drag them onto the taskbar. On Windows 11, you can also use **Settings > Personalization > Taskbar > Other system tray icons**.
 
-## Requirements
+### Upgrading from C#
 
-64-bit Windows 10 version 1903 or later, or Windows 11. Following the playback state uses the Windows media session API, which players such as Spotify, browsers and the Media Player app report to.
+Exit the previous version before starting the Rust build. Taskplay reads your existing preferences from `HKEY_CURRENT_USER\SOFTWARE\Taskplay`. If you start Taskplay with Windows, open **Settings** in the new copy, confirm **Start Taskplay with Windows** is checked and click **OK** to update the startup path.
 
-## Using it
+## Settings
 
-- **Left-click** an icon to skip back, play/pause or skip forward. Taskplay sends the same media keys a keyboard would.
-- **Right-click** any of the icons for **Settings** and **Exit**.
+Click **OK** to apply changes immediately. Playback sync uses Windows media sessions. If any session reports that it is playing, Taskplay shows the Pause icon. Players that do not report their state may still respond to media keys.
 
-Windows 11 puts new icons in the hidden-icons menu (^) at first. Drag them onto the taskbar, or turn them on under **Settings > Personalization > Taskbar > Other system tray icons**.
-
-### Settings
-
-| Setting | What it does |
+| Setting | Behavior |
 | --- | --- |
-| Start Taskplay with Windows | Adds Taskplay to your sign-in programs. |
-| Dark taskbar icons | Dark glyphs for a light taskbar. On first run this matches your taskbar's theme. |
-| Show next / previous song button | Shows or hides each skip button. |
-| Hide song change buttons while paused | Shows the skip buttons only while something is playing. |
-| Enable playback state sync | Keeps the play/pause icon in step with what is playing. When off, the icon only flips when you click it. |
-| Playback check interval (ms) | How often the playback state is checked (100 to 10000). |
-| Time to pause sync after a click (ms) | After you click play/pause, how long to wait before trusting the playback state again, so the icon doesn't flicker while the player responds (0 to 10000). |
+| Start Taskplay with Windows | Runs the current executable when you sign in. |
+| Dark taskbar icons | Uses dark icons for a light taskbar. The first run follows your taskbar theme. |
+| Show next / previous song button | Controls each skip button independently. |
+| Hide song change buttons while paused | Hides both skip buttons when Taskplay shows Play. |
+| Enable playback state sync | Follows playback changes in other apps. When disabled, only a click on Play/Pause toggles the displayed state. |
+| Playback check interval | Checks every 500 ms by default. Accepts 100–10,000 ms. |
+| Time to pause sync after a click | Ignores playback updates briefly after a Play/Pause click to prevent flicker. Defaults to 3,000 ms and accepts 0–10,000 ms. |
 
-## Download
+## Windows x64 benchmarks
 
-Download `Taskplay.exe` from this repository's Releases page. Builds are also attached to every CI run on the Actions tab.
+On one Windows machine, the Rust release reached three registered tray icons about five times faster and used about 26 MiB less resident memory during active playback. Its single executable was about 35 KiB larger than the C# executable, DLL and configuration file combined.
 
-## Building
+| Measurement | C# | Rust | Change |
+| --- | ---: | ---: | ---: |
+| Median launch to three tray icons | 1,087 ms | 218 ms | −79.9% |
+| Active working set | 44.00 MiB | 17.73 MiB | −59.7% |
+| Active private memory | 26.91 MiB | 2.43 MiB | −91.0% |
+| Total files shipped, excluding shared runtimes | 332.68 KiB | 367.50 KiB | +10.5% |
 
-Install [Rust](https://rustup.rs). On Windows, the default MSVC toolchain also needs the Visual Studio Build Tools with the Windows SDK, which the Rust installer offers to set up. Then build:
+The startup comparison used eight launches per build. A separate six-minute test alternated the playback state 240 times. Both builds showed the expected tray icons at all 360 observations per build. Rust private memory grew by 0.13 MiB and C# by 6.05 MiB. This short run cannot rule out longer-term leaks.
 
-```bash
-cargo build --release
+See the [test setup and limitations](benchmarks/windows-x64/README.md), [full comparison](benchmarks/windows-x64/comparison.csv) and [endurance results](benchmarks/windows-x64/endurance-summary.csv).
+
+## Build and test
+
+Install [Rust](https://rustup.rs) 1.88 or later. For the default Windows MSVC toolchain, install Visual Studio Build Tools with the C++ workload and Windows SDK.
+
+```sh
+cargo test --locked
+cargo build --locked --release
 ```
 
-The app is written to `target\release\Taskplay.exe`.
+The Windows executable is written to `target\release\Taskplay.exe`. Platform-independent tests cover settings and tray behavior. Windows also runs the shell registration test.
 
-To cross-compile from Linux, add the Windows target and MinGW, then build for that target:
+### Cross-compile from Debian or Ubuntu
 
-```bash
+```sh
 rustup target add x86_64-pc-windows-gnu
-```
-
-```bash
 sudo apt install gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+cargo build --locked --release --target x86_64-pc-windows-gnu
 ```
 
-```bash
-cargo build --release --target x86_64-pc-windows-gnu
-```
-
-`cargo test` runs on any OS. It covers the settings handling and the tray icon logic.
-
-### Layout
-
-| Path | Contents |
-| --- | --- |
-| `src/settings.rs` | Settings, defaults, validation and how they are stored |
-| `src/model.rs` | Which icons to show, in what order, and when to trust the playback state |
-| `src/win/app.rs` | Hidden window, notification-area icons, right-click menu, message loop |
-| `src/win/settings_window.rs` | The settings window |
-| `src/win/media.rs` | Media keys and the playback-state watcher thread |
-| `src/win/registry.rs`, `theme.rs`, `tray.rs` | Registry access, light/dark mode, `Shell_NotifyIcon` wrappers |
-| `build.rs`, `assets/` | Embeds the icons, the application manifest and version information |
-
-Pushing a tag such as `v4.0.0` builds `Taskplay.exe` on GitHub Actions and publishes it as a release.
+The cross-compiled executable is written to `target/x86_64-pc-windows-gnu/release/Taskplay.exe`.
 
 ## License
 
-GPL-3.0. See [LICENSE](LICENSE).
+[GNU General Public License v3.0](LICENSE)

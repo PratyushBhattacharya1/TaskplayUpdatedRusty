@@ -1,0 +1,46 @@
+Metric,C#,Rust,Change %
+EXE bytes,215040,376320,75.0
+Shipped bytes,340666,376320,10.47
+Nonblank non-line-comment lines incl tests and designer,905,2210,144.2
+Largest source file physical lines,522,932,78.54
+Direct package references incl build,2,2,0.0
+Restored packages incl build and transitives,5,43,760.0
+Active Median launch to three icons ms,1086.6562,217.9331,-79.94
+Active ws MiB,44.001953125,17.732421875,-59.7
+Active private MiB,26.9073486328125,2.42578125,-90.98
+Active Peak working set MiB,44.1328125,17.734375,-59.82
+Active Million cycles per second,2.1410845704896264,0.9524339960775771,-55.52
+Active CPU percent of one core,0.04949429751886686,0.04971000187062316,0.44
+Active Mean threads,11.0,9.0,-18.18
+Active Mean change threads,0.0,0.0,n/a
+Active Mean handles,345.28125,189.0,-45.26
+Active Mean change handles,31.0,0.0,-100.0
+Active Mean gdi,22.0,28.0,27.27
+Active Mean change gdi,0.0,0.0,n/a
+Active Mean user,18.0,14.0,-22.22
+Active Mean change user,0.0,0.0,n/a
+Idle / transitions ws MiB,43.779541015625,17.8795166015625,-59.16
+Idle / transitions private MiB,26.8155517578125,2.529052734375,-90.57
+Idle / transitions Peak working set MiB,43.87109375,18.02734375,-58.91
+Idle / transitions Million cycles per second,1.9238500803033969,1.1914393795010407,-38.07
+Idle / transitions CPU percent of one core,0.19956390274205624,0.09946260276157837,-50.16
+Idle / transitions Mean threads,11.0,9.9375,-9.66
+Idle / transitions Mean change threads,0.0,1.0,n/a
+Idle / transitions Mean handles,338.15625,193.15625,-42.88
+Idle / transitions Mean change handles,31.0,4.5,-85.48
+Idle / transitions Mean gdi,13.0,28.0,115.38
+Idle / transitions Mean change gdi,0.0,0.0,n/a
+Idle / transitions Mean user,13.0,14.0,7.69
+Idle / transitions Mean change user,0.0,0.0,n/a
+Idle / transitions Playing median ms,327.5306,277.17275,-15.38
+Idle / transitions Playing max ms,587.3403,474.9541,-19.13
+Idle / transitions Paused median ms,360.46675000000005,269.36789999999996,-25.27
+Idle / transitions Paused max ms,539.9947,531.6091,-1.55
+Idle / transitions Both median ms,342.8788,277.17275,-19.16
+Idle / transitions Both max ms,587.3403,531.6091,-9.49
+Idle / transitions After transitions delta handles,85.0,17.5,-79.41
+Idle / transitions After transitions delta threads,2.5,2.0,-20.0
+Idle / transitions After transitions delta gdi,72.0,0.0,-100.0
+Idle / transitions After transitions delta user,26.0,2.0,-92.31
+Idle / transitions After transitions delta private,1157120.0,163840.0,-85.84
+Idle / transitions After transitions delta ws,1468416.0,208896.0,-85.77
