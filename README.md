@@ -1,6 +1,6 @@
 # Taskplay for Windows
 
-Control playback from the Windows notification area. Taskplay adds **Previous**, **Play/Pause** and **Next** icons to the system tray. It sends the same media keys as a keyboard and can follow playback changes made in other apps.
+Control playback from the Windows notification area. Taskplay adds **Previous**, **Play/Pause** and **Next** icons to the system tray. When multiple players are available, **Switch playback source** lets you choose which one to control.
 
 ![Taskplay media controls in the Windows notification area](Taskplay.png)
 
@@ -18,9 +18,23 @@ If the icons are hidden, open the tray overflow menu (**^**) and drag them onto 
 
 Exit the previous version before starting the Rust build. Taskplay reads your existing preferences from `HKEY_CURRENT_USER\SOFTWARE\Taskplay`. If you start Taskplay with Windows, open **Settings** in the new copy, confirm **Start Taskplay with Windows** is checked and click **OK** to update the startup path.
 
+## Switch playback sources
+
+Open two players that report media sessions to Windows. Paused sessions count too.
+
+- **Left-click the two arrows** to cycle through sources. Hover over the arrows or Play/Pause to see the source, playback state and track title when available.
+- **Right-click any icon** to choose a specific source. The check mark shows your selection. Taskplay tracks that source until it disappears, you change it or you restart Taskplay.
+- Choose **Automatic (Windows default)** to return to keyboard-style media keys. Automatic shows Pause if any session is playing. Selecting a player changes only Taskplay's controls. Your keyboard and other apps still follow Windows.
+
+**Automatic handoff is off by default.** For example, switching from a playing podcast to a paused video leaves the podcast playing and the video paused. You can then control the video independently.
+
+To transfer playback, enable **Pause current source and play the new one** in Settings. When the old source is playing, Taskplay requests a pause before starting the selected source. If the player rejects the pause, Taskplay skips the start. If the new player rejects the start, Taskplay tries to resume the previous one. Switching away from a paused source leaves playback alone.
+
+Windows determines which sessions are available. Some browsers combine tabs or omit inactive players. When a selected player rejects a command, Taskplay won't redirect that command to another player.
+
 ## Settings
 
-Click **OK** to apply changes immediately. Playback sync uses Windows media sessions. If any session reports that it is playing, Taskplay shows the Pause icon. Players that do not report their state may still respond to media keys.
+Click **OK** to apply changes immediately. Players that do not report a session may still respond to media keys in Automatic mode.
 
 | Setting | Behavior |
 | --- | --- |
@@ -28,11 +42,22 @@ Click **OK** to apply changes immediately. Playback sync uses Windows media sess
 | Dark taskbar icons | Uses dark icons for a light taskbar. The first run follows your taskbar theme. |
 | Show next / previous song button | Controls each skip button independently. |
 | Hide song change buttons while paused | Hides both skip buttons when Taskplay shows Play. |
-| Enable playback state sync | Follows playback changes in other apps. When disabled, only a click on Play/Pause toggles the displayed state. |
+| Enable playback state sync | Follows external playback changes. When disabled, Play/Pause clicks and changes of source still update the icon. |
 | Playback check interval | Checks every 500 ms by default. Accepts 100–10,000 ms. |
 | Time to pause sync after a click | Ignores playback updates briefly after a Play/Pause click to prevent flicker. Defaults to 3,000 ms and accepts 0–10,000 ms. |
+| Enable playback source switching | Enables the switch icon and menu choices. Enabled by default. |
+| Hide switch button for a single source | Shows the switch icon only when two or more sessions are available. Enabled by default. |
+| Pause current source and play the new one | Attempts playback handoff when switching from a playing source. Disabled by default. |
+| Show app and track title on hover | Shows source details in tooltips. Turn off to hide these details in tooltips and omit track titles from the menu. |
+| Hide unsupported skip buttons | Hides unavailable skip actions for an explicitly selected source. Enabled by default. |
 
 ## Windows x64 benchmarks
+
+### Playback source switching in 4.1
+
+With two muted test players and two additional Windows sessions, median launch time rose from 202 to 205 ms. The working set rose from 18.00 to 19.38 MiB. See the [Rust 4.0 and 4.1 comparison](benchmarks/windows-x64/playback-sources/README.md) for the raw data and test limits.
+
+### Rust 4.0 compared with C#
 
 On one Windows machine, the Rust release reached three registered tray icons about five times faster and used about 26 MiB less resident memory during active playback. Its single executable was about 35 KiB larger than the C# executable, DLL and configuration file combined.
 
@@ -57,6 +82,8 @@ cargo build --locked --release
 ```
 
 The Windows executable is written to `target\release\Taskplay.exe`. Platform-independent tests cover settings and tray behavior. Windows also runs the shell registration test.
+
+The [optional Windows integration test](tests/fixtures/README.md) runs two muted players and exercises targeted controls, handoff, track changes and recovery after a session closes.
 
 ### Cross-compile from Debian or Ubuntu
 

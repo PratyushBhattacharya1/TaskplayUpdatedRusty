@@ -1,0 +1,11 @@
+Metric,4.0.0,4.1.0,Change %
+Launch to all icons (ms),202.2857,205.3038,1.49
+Working set (MiB),18.0041,19.3757,7.62
+Private bytes (MiB),2.6219,3.1162,18.85
+Handles,206.9762,233.6429,12.88
+Threads,10.8333,13.6905,26.37
+GDI objects,28.0,34.0,21.43
+USER objects,15.881,20.7143,30.43
+Million cycles per second,1.644,1.5071,-8.33
+CPU percent of one core,0.0,0.0379,n/a
+Executable (KiB),367.5,415.5,13.06

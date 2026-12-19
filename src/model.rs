@@ -11,20 +11,22 @@ pub enum Button {
     Previous,
     PlayPause,
     Next,
+    Switch,
 }
 
 impl Button {
     /// Left-to-right order in the notification area. The shell places a newly
     /// added icon after the ones already there, so icons are always added in
     /// this order (see [`plan_tray`]).
-    pub const TRAY_ORDER: [Button; 3] = [Button::Previous, Button::PlayPause, Button::Next];
+    pub const TRAY_ORDER: [Button; 4] = [Button::Previous, Button::PlayPause, Button::Next, Button::Switch];
 
-    /// Position in [`Button::TRAY_ORDER`], used to index `[_; 3]` arrays.
+    /// Position in [`Button::TRAY_ORDER`], used to index `[_; 4]` arrays.
     pub fn index(self) -> usize {
         match self {
             Button::Previous => 0,
             Button::PlayPause => 1,
             Button::Next => 2,
+            Button::Switch => 3,
         }
     }
 
@@ -44,12 +46,33 @@ pub fn visible_buttons(settings: &Settings, playing: bool) -> [bool; 3] {
     [settings.show_previous && skip_buttons, true, settings.show_next && skip_buttons]
 }
 
+/// In Automatic mode keyboard media keys can still work when session
+/// capabilities are unavailable. Only filter skips for an explicit target.
+pub fn tray_visibility(
+    settings: &Settings,
+    playing: bool,
+    count: usize,
+    selected_skips: Option<(bool, bool)>,
+) -> [bool; 4] {
+    let [mut previous, play, mut next] = visible_buttons(settings, playing);
+    if settings.switching
+        && settings.hide_unsupported
+        && let Some((back, forward)) = selected_skips
+    {
+        previous &= back;
+        next &= forward;
+    }
+    let switch = settings.switching && count > 0 && (!settings.hide_single || count > 1);
+    [previous, play, next, switch]
+}
+
 /// The icon resource and tooltip for a button. The play/pause button shows
 /// what a click will do: pause while playing, play otherwise.
 pub fn icon_for(button: Button, playing: bool, dark_icons: bool) -> (u16, &'static str) {
     let pick = |light: u16, dark: u16| if dark_icons { dark } else { light };
     match button {
         Button::Previous => (pick(ICON_PREVIOUS, ICON_PREVIOUS_DARK), "Previous"),
+        Button::Switch => (pick(ICON_SWITCH, ICON_SWITCH_DARK), "Switch playback source"),
         Button::Next => (pick(ICON_NEXT, ICON_NEXT_DARK), "Next"),
         Button::PlayPause if playing => (pick(ICON_PAUSE, ICON_PAUSE_DARK), "Pause"),
         Button::PlayPause => (pick(ICON_PLAY, ICON_PLAY_DARK), "Play"),
@@ -59,9 +82,9 @@ pub fn icon_for(button: Button, playing: bool, dark_icons: bool) -> (u16, &'stat
 /// Icons to take out of and put into the notification area, in
 /// [`Button::TRAY_ORDER`]. Removals go first, then additions in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TrayChanges {
-    pub remove: [bool; 3],
-    pub add: [bool; 3],
+pub struct TrayChanges<const N: usize> {
+    pub remove: [bool; N],
+    pub add: [bool; N],
 }
 
 /// Works out how to get from the icons that are `shown` to the ones that are
@@ -70,12 +93,12 @@ pub struct TrayChanges {
 /// New icons can only go after the existing ones, so when an icon has to
 /// appear to the left of one that is already shown, the icons from that point
 /// on are taken out and added again.
-pub fn plan_tray(shown: [bool; 3], wanted: [bool; 3]) -> TrayChanges {
+pub fn plan_tray<const N: usize>(shown: [bool; N], wanted: [bool; N]) -> TrayChanges<N> {
     let staying = |i: usize| shown[i] && wanted[i];
-    let first_reinsert = (0..3).find(|&i| wanted[i] && !shown[i] && (i + 1..3).any(staying));
+    let first_reinsert = (0..N).find(|&i| wanted[i] && !shown[i] && (i + 1..N).any(staying));
 
-    let mut changes = TrayChanges { remove: [false; 3], add: [false; 3] };
-    for i in 0..3 {
+    let mut changes = TrayChanges { remove: [false; N], add: [false; N] };
+    for i in 0..N {
         let reinsert = first_reinsert.is_some_and(|first| i >= first);
         changes.remove[i] = shown[i] && (!wanted[i] || reinsert);
         changes.add[i] = wanted[i] && (!shown[i] || reinsert);
@@ -126,7 +149,7 @@ mod tests {
             assert_eq!(Button::from_tray_id(button.tray_id()), Some(button));
         }
         assert_eq!(Button::from_tray_id(0), None);
-        assert_eq!(Button::from_tray_id(4), None);
+        assert_eq!(Button::from_tray_id(5), None);
     }
 
     #[test]
@@ -157,6 +180,37 @@ mod tests {
         assert_eq!(icon_for(Button::PlayPause, true, true), (ICON_PAUSE_DARK, "Pause"));
         assert_eq!(icon_for(Button::Next, false, true), (ICON_NEXT_DARK, "Next"));
         assert_eq!(icon_for(Button::Previous, true, false), (ICON_PREVIOUS, "Previous"));
+    }
+
+    #[test]
+    fn source_icon_and_capabilities_follow_settings() {
+        let mut s = Settings::defaults(false);
+        let skips = Some((false, true));
+        assert_eq!(tray_visibility(&s, true, 2, skips), [false, true, true, true]);
+        assert_eq!(tray_visibility(&s, true, 1, None), [true, true, true, false]);
+        s.hide_single = false;
+        assert!(!tray_visibility(&s, true, 0, None)[3]);
+        assert!(tray_visibility(&s, true, 1, None)[3]);
+        s.hide_unsupported = false;
+        assert_eq!(tray_visibility(&s, true, 2, skips), [true; 4]);
+        s.hide_skip_while_paused = true;
+        assert_eq!(tray_visibility(&s, false, 2, skips), [false, true, false, true]);
+        s.switching = false;
+        assert_eq!(tray_visibility(&s, true, 2, skips), [true, true, true, false]);
+    }
+
+    #[test]
+    fn tray_plan_preserves_order_for_all_four_button_transitions() {
+        for from in 0..16 {
+            for to in 0..16 {
+                let mask = |n: usize| Button::TRAY_ORDER.map(|b| n & (1 << b.index()) != 0);
+                let (shown, wanted) = (mask(from), mask(to));
+                let plan = plan_tray(shown, wanted);
+                let kept = (0..4).filter(|&i| shown[i] && !plan.remove[i]);
+                let added = (0..4).filter(|&i| plan.add[i]);
+                assert!(kept.chain(added).eq((0..4).filter(|&i| wanted[i])));
+            }
+        }
     }
 
     #[test]

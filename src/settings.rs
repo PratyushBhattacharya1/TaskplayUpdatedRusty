@@ -16,6 +16,11 @@ pub const PAUSE_AFTER_CLICK_MS: RangeInclusive<u32> = 0..=10_000;
 
 /// Registry value names.
 pub mod names {
+    pub const SWITCHING: &str = "SourceSwitching";
+    pub const HIDE_SINGLE: &str = "HideSingleSource";
+    pub const HANDOFF: &str = "PlaybackHandoff";
+    pub const SHOW_METADATA: &str = "ShowSourceMetadata";
+    pub const HIDE_UNSUPPORTED: &str = "HideUnsupportedControls";
     pub const DARK_ICONS: &str = "DarkMode";
     pub const SHOW_NEXT: &str = "ShowNextButton";
     pub const SHOW_PREVIOUS: &str = "ShowPrevButton";
@@ -27,6 +32,11 @@ pub mod names {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
+    pub switching: bool,
+    pub hide_single: bool,
+    pub handoff: bool,
+    pub show_metadata: bool,
+    pub hide_unsupported: bool,
     /// Use the dark glyphs, which suit a light taskbar.
     pub dark_icons: bool,
     pub show_next: bool,
@@ -49,6 +59,11 @@ impl Settings {
     pub fn defaults(light_taskbar: bool) -> Self {
         Settings {
             dark_icons: light_taskbar,
+            switching: true,
+            hide_single: true,
+            handoff: false,
+            show_metadata: true,
+            hide_unsupported: true,
             show_next: true,
             show_previous: true,
             sync_enabled: true,
@@ -65,6 +80,11 @@ impl Settings {
         let d = Self::defaults(light_taskbar);
         Settings {
             dark_icons: load_bool(store, names::DARK_ICONS, d.dark_icons),
+            switching: load_bool(store, names::SWITCHING, d.switching),
+            hide_single: load_bool(store, names::HIDE_SINGLE, d.hide_single),
+            handoff: load_bool(store, names::HANDOFF, d.handoff),
+            show_metadata: load_bool(store, names::SHOW_METADATA, d.show_metadata),
+            hide_unsupported: load_bool(store, names::HIDE_UNSUPPORTED, d.hide_unsupported),
             show_next: load_bool(store, names::SHOW_NEXT, d.show_next),
             show_previous: load_bool(store, names::SHOW_PREVIOUS, d.show_previous),
             sync_enabled: load_bool(store, names::SYNC_ENABLED, d.sync_enabled),
@@ -83,6 +103,11 @@ impl Settings {
         let flag = |b: bool| RawValue::Dword(b.into());
         let ms = |n: u32| RawValue::Text(n.to_string());
         store.set(names::DARK_ICONS, flag(self.dark_icons))?;
+        store.set(names::SWITCHING, flag(self.switching))?;
+        store.set(names::HIDE_SINGLE, flag(self.hide_single))?;
+        store.set(names::HANDOFF, flag(self.handoff))?;
+        store.set(names::SHOW_METADATA, flag(self.show_metadata))?;
+        store.set(names::HIDE_UNSUPPORTED, flag(self.hide_unsupported))?;
         store.set(names::SHOW_NEXT, flag(self.show_next))?;
         store.set(names::SHOW_PREVIOUS, flag(self.show_previous))?;
         store.set(names::SYNC_ENABLED, flag(self.sync_enabled))?;
@@ -185,7 +210,7 @@ mod tests {
         assert_eq!(store.get(names::SHOW_NEXT), Some(RawValue::Dword(1)));
         assert_eq!(store.get(names::SYNC_INTERVAL), Some(RawValue::Text("500".into())));
         assert_eq!(store.get(names::PAUSE_AFTER_CLICK), Some(RawValue::Text("3000".into())));
-        assert_eq!(store.0.len(), 7);
+        assert_eq!(store.0.len(), 12);
     }
 
     #[test]
@@ -203,6 +228,11 @@ mod tests {
             show_previous: true,
             sync_enabled: false,
             sync_interval_ms: 250,
+            switching: false,
+            hide_single: false,
+            handoff: true,
+            show_metadata: false,
+            hide_unsupported: false,
             pause_after_click_ms: 0,
             hide_skip_while_paused: true,
         };
@@ -222,7 +252,12 @@ mod tests {
             ("PauseSyncAfterClick".into(), RawValue::Text("0".into())),
             ("DontShowSkipWhilePaused".into(), RawValue::Dword(1)),
         ]));
-        let original = store.0.clone();
+        let mut expected = store.0.clone();
+        expected.insert("SourceSwitching".into(), RawValue::Dword(1));
+        expected.insert("HideSingleSource".into(), RawValue::Dword(1));
+        expected.insert("PlaybackHandoff".into(), RawValue::Dword(0));
+        expected.insert("ShowSourceMetadata".into(), RawValue::Dword(1));
+        expected.insert("HideUnsupportedControls".into(), RawValue::Dword(1));
         let settings = Settings::load(&mut store, false);
         assert_eq!(
             settings,
@@ -232,14 +267,19 @@ mod tests {
                 show_previous: true,
                 sync_enabled: false,
                 sync_interval_ms: 10000,
+                switching: true,
+                hide_single: true,
+                handoff: false,
+                show_metadata: true,
+                hide_unsupported: true,
                 pause_after_click_ms: 0,
                 hide_skip_while_paused: true,
             }
         );
-        assert_eq!(store.0, original);
+        assert_eq!(store.0, expected);
         store.0.clear();
         settings.save(&mut store).unwrap();
-        assert_eq!(store.0, original);
+        assert_eq!(store.0, expected);
     }
 
     #[test]

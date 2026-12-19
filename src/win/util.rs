@@ -17,9 +17,21 @@ pub fn copy_wide(dst: &mut [u16], s: &str) {
         *slot = unit;
         len += 1;
     }
+    // Track titles can contain emoji. Don't split a surrogate pair at the
+    // shell's tooltip length limit.
+    if len > 0 && (0xd800..=0xdbff).contains(&dst[len - 1]) {
+        len -= 1;
+    }
     if let Some(end) = dst.get_mut(len) {
         *end = 0;
     }
+}
+
+#[test]
+fn truncated_tooltip_ends_on_a_character_boundary() {
+    let mut dst = [0; 3];
+    copy_wide(&mut dst, "a🎧");
+    assert_eq!(&dst[..2], &[97, 0]);
 }
 
 /// `MAKEINTRESOURCE`.

@@ -24,16 +24,16 @@ use windows::Win32::UI::Shell::{NIN_SELECT, NINF_KEY};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, ChangeWindowMessageFilterEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
     DestroyMenu, DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics, HICON, KillTimer,
-    MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MF_SEPARATOR, MF_STRING, MSG, MSGFLT_ALLOW, MessageBoxW,
-    PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON,
-    SM_MENUDROPALIGNMENT, SetForegroundWindow, SetTimer, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
-    TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TrackPopupMenuEx, TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_DESTROY,
-    WM_ENDSESSION, WM_LBUTTONUP, WM_NULL, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_TIMER, WNDCLASSEXW,
-    WS_EX_TOOLWINDOW, WS_POPUP,
+    MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_SEPARATOR, MF_STRING, MSG, MSGFLT_ALLOW,
+    MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SM_CXSMICON,
+    SM_CYSMICON, SM_MENUDROPALIGNMENT, SetForegroundWindow, SetTimer, TPM_LEFTALIGN, TPM_NONOTIFY,
+    TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TrackPopupMenuEx, TranslateMessage, WM_APP,
+    WM_CONTEXTMENU, WM_DESTROY, WM_ENDSESSION, WM_LBUTTONUP, WM_NULL, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE,
+    WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
-use super::media::{self, PlaybackWatcher};
+use super::media::{PlaybackWatcher, Snapshot};
 use super::registry::{self, SettingsStore};
 use super::settings_window;
 use super::theme;
@@ -46,7 +46,7 @@ use crate::settings::Settings;
 const WINDOW_CLASS: PCWSTR = w!("TaskplayTrayWindow");
 const SINGLE_INSTANCE_MUTEX: PCWSTR = w!(r"Local\TaskplayUpdated.SingleInstance");
 
-/// Posted by the playback watcher; `wParam` is 1 while something is playing.
+/// Posted when the playback watcher publishes a new snapshot.
 const WM_PLAYBACK_STATE: u32 = WM_APP + 2;
 /// Posted by the settings window after it saved new settings.
 pub const WM_SETTINGS_SAVED: u32 = WM_APP + 3;
@@ -60,6 +60,8 @@ const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
 const MENU_SETTINGS: u32 = 1;
 const MENU_EXIT: u32 = 2;
+const MENU_AUTO: u32 = 3;
+const MENU_SOURCE: u32 = 4;
 
 /// Pressing Enter on a focused icon can report the key selection twice.
 const KEY_SELECT_REPEAT: Duration = Duration::from_millis(250);
@@ -73,9 +75,10 @@ struct App {
     settings: Cell<Settings>,
     playing: Cell<bool>,
     /// Which icons are in the notification area, in `Button::TRAY_ORDER`.
-    shown: Cell<[bool; 3]>,
+    shown: Cell<[bool; 4]>,
     /// The icon resource each shown icon currently displays.
-    showing: Cell<[Option<u16>; 3]>,
+    showing: RefCell<[Option<(u16, String)>; 4]>,
+    snapshot: RefCell<Snapshot>,
     gate: Cell<SyncGate>,
     /// Set while the icons are being changed; see `window_proc`.
     syncing: Cell<bool>,
@@ -128,12 +131,7 @@ pub fn run() -> i32 {
     }
 
     let settings = load_settings();
-    let watcher = PlaybackWatcher::spawn(
-        hwnd,
-        WM_PLAYBACK_STATE,
-        settings.sync_enabled,
-        Duration::from_millis(settings.sync_interval_ms.into()),
-    );
+    let watcher = PlaybackWatcher::spawn(hwnd, WM_PLAYBACK_STATE, settings);
     let app = Rc::new(App {
         hwnd,
         taskbar_created,
@@ -141,8 +139,9 @@ pub fn run() -> i32 {
         watcher,
         settings: Cell::new(settings),
         playing: Cell::new(false),
-        shown: Cell::new([false; 3]),
-        showing: Cell::new([None; 3]),
+        shown: Cell::new([false; 4]),
+        showing: RefCell::default(),
+        snapshot: RefCell::default(),
         gate: Cell::default(),
         syncing: Cell::new(false),
         last_key_select: Cell::new(None),
@@ -261,7 +260,7 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             let event = lparam.0 as usize;
             app.on_tray_event(loword(event), hiword(event), wparam.0);
         }
-        WM_PLAYBACK_STATE => app.on_playback_state(wparam.0 != 0),
+        WM_PLAYBACK_STATE => app.on_playback_state(),
         WM_SETTINGS_SAVED => app.reload_settings(),
         WM_TIMER if wparam.0 == RETRY_TIMER => {
             unsafe {
@@ -281,6 +280,21 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
         _ => return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
     LRESULT(0)
+}
+
+fn source_tip(button: Button, action: &str, state: &Snapshot, settings: Settings) -> String {
+    if !settings.switching || !settings.show_metadata || !matches!(button, Button::Switch | Button::PlayPause)
+    {
+        return action.into();
+    }
+    let target = state.selected.or(state.current);
+    let Some(index) = state.sources.iter().position(|s| Some(s.id) == target) else {
+        return action.into();
+    };
+    let source = &state.sources[index];
+    let status = if source.playing { "Playing" } else { "Paused" };
+    let mode = if state.selected.is_none() { "Automatic · " } else { "" };
+    format!("{action}\n{mode}{status} · {} of {}\n{}", index + 1, state.sources.len(), source.label)
 }
 
 impl App {
@@ -304,7 +318,14 @@ impl App {
     }
 
     fn click(&self, button: Button) {
-        media::press(button);
+        if button == Button::Switch {
+            if self.settings.get().switching {
+                self.watcher.cycle();
+            }
+            return;
+        }
+        let selected = self.snapshot.borrow().selected;
+        self.watcher.control(button, selected);
         if button == Button::PlayPause {
             // Show the new state straight away, and don't let the next few
             // playback checks undo it before the player has reacted.
@@ -316,12 +337,20 @@ impl App {
         }
     }
 
-    fn on_playback_state(&self, playing: bool) {
-        let mut gate = self.gate.get();
-        let open = gate.accepts_update(self.settings.get().sync_enabled, Instant::now());
+    fn on_playback_state(&self) {
+        let snapshot = self.watcher.latest();
+        let settings = self.settings.get();
+        if !settings.switching && snapshot.selected.is_some() {
+            return; // The worker hasn't processed the new settings yet.
+        }
+        let changed_source = snapshot.selected != self.snapshot.borrow().selected;
+        let mut gate = if changed_source { SyncGate::default() } else { self.gate.get() };
+        let update = changed_source || gate.accepts_update(settings.sync_enabled, Instant::now());
         self.gate.set(gate);
-        if open {
-            self.set_playing(playing);
+        let changed_state = update && self.playing.replace(snapshot.playing) != snapshot.playing;
+        if changed_state || *self.snapshot.borrow() != snapshot {
+            self.snapshot.replace(snapshot);
+            self.sync_tray();
         }
     }
 
@@ -337,15 +366,14 @@ impl App {
         if previous.sync_enabled != settings.sync_enabled {
             self.gate.set(SyncGate::default());
         }
-        self.watcher
-            .configure(settings.sync_enabled, Duration::from_millis(settings.sync_interval_ms.into()));
+        self.watcher.configure(settings);
         self.sync_tray();
     }
 
     fn on_taskbar_created(&self) {
         // Explorer restarted, and our icons went with it.
-        self.shown.set([false; 3]);
-        self.showing.set([None; 3]);
+        self.shown.set([false; 4]);
+        self.showing.take();
         theme::update_menus();
         self.sync_tray();
     }
@@ -368,8 +396,12 @@ impl App {
         let settings = self.settings.get();
         let playing = self.playing.get();
         let mut shown = self.shown.get();
-        let mut showing = self.showing.get();
-        let changes = model::plan_tray(shown, model::visible_buttons(&settings, playing));
+        let mut showing = self.showing.take();
+        let snapshot = self.snapshot.borrow().clone();
+        let skips =
+            snapshot.sources.iter().find(|s| Some(s.id) == snapshot.selected).map(|s| (s.previous, s.next));
+        let wanted = model::tray_visibility(&settings, playing, snapshot.sources.len(), skips);
+        let changes = model::plan_tray(shown, wanted);
 
         for button in Button::TRAY_ORDER {
             let i = button.index();
@@ -384,18 +416,22 @@ impl App {
         for button in Button::TRAY_ORDER {
             let i = button.index();
             let (resource, tip) = model::icon_for(button, playing, settings.dark_icons);
+            if !wanted[i] {
+                continue;
+            }
+            let tip = source_tip(button, tip, &snapshot, settings);
             let icon = self.icon(resource);
             if changes.add[i] {
-                if !tray::add(self.hwnd, button.tray_id(), icon, tip) {
+                if !tray::add(self.hwnd, button.tray_id(), icon, &tip) {
                     // Add the rest on the retry so they stay in order.
                     complete = false;
                     break;
                 }
                 shown[i] = true;
-                showing[i] = Some(resource);
-            } else if shown[i] && showing[i] != Some(resource) {
-                if tray::modify(self.hwnd, button.tray_id(), icon, tip) {
-                    showing[i] = Some(resource);
+                showing[i] = Some((resource, tip));
+            } else if showing[i].as_ref().is_none_or(|(id, text)| *id != resource || *text != tip) {
+                if tray::modify(self.hwnd, button.tray_id(), icon, &tip) {
+                    showing[i] = Some((resource, tip));
                 } else {
                     complete = false;
                 }
@@ -403,7 +439,7 @@ impl App {
         }
 
         self.shown.set(shown);
-        self.showing.set(showing);
+        self.showing.replace(showing);
         complete
     }
 
@@ -412,8 +448,8 @@ impl App {
     }
 
     fn remove_icons(&self) {
-        let shown = self.shown.replace([false; 3]);
-        self.showing.set([None; 3]);
+        let shown = self.shown.replace([false; 4]);
+        self.showing.take();
         for button in Button::TRAY_ORDER {
             if shown[button.index()] {
                 tray::remove(self.hwnd, button.tray_id());
@@ -423,8 +459,25 @@ impl App {
 
     fn show_menu(&self, x: i32, y: i32) {
         let hwnd = self.hwnd;
+        // Keep the exact IDs that built the menu even if sessions change
+        // while TrackPopupMenuEx runs its own message loop.
+        let snapshot = self.snapshot.borrow().clone();
         let command = unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
+            if self.settings.get().switching && !snapshot.sources.is_empty() {
+                let append = |id: u32, text: &str, checked: bool| {
+                    let flags = if checked { MF_STRING | MF_CHECKED } else { MF_STRING };
+                    let _ = AppendMenuW(menu, flags, id as usize, PCWSTR(wide(text).as_ptr()));
+                };
+                append(MENU_AUTO, "Automatic (Windows default)", snapshot.selected.is_none());
+                for (i, source) in snapshot.sources.iter().enumerate() {
+                    let status = if source.playing { "Playing" } else { "Paused" };
+                    let label = source.label.replace('&', "&&");
+                    let text = format!("{}. {label}\t{status}", i + 1);
+                    append(MENU_SOURCE + i as u32, &text, snapshot.selected == Some(source.id));
+                }
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            }
             let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS as usize, w!("&Settings"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, MF_STRING, MENU_EXIT as usize, w!("E&xit"));
@@ -441,6 +494,12 @@ impl App {
         };
 
         match command {
+            MENU_AUTO => self.watcher.select(None),
+            id if id >= MENU_SOURCE => {
+                if let Some(source) = snapshot.sources.get((id - MENU_SOURCE) as usize) {
+                    self.watcher.select(Some(source.id));
+                }
+            }
             MENU_SETTINGS => settings_window::open(hwnd),
             MENU_EXIT => unsafe {
                 let _ = DestroyWindow(hwnd);

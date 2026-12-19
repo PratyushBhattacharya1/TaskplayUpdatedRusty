@@ -79,9 +79,13 @@ const ID_PAUSE: i32 = 116;
 const ID_PAUSE_SPIN: i32 = 117;
 const ID_ABOUT: i32 = 120;
 const ID_VERSION: i32 = 121;
-const ID_FEEDBACK: i32 = 122;
-const ID_CONTRIBUTE: i32 = 123;
 const ID_LINK: i32 = 124;
+const ID_SOURCES: i32 = 130;
+const ID_SWITCHING: i32 = 131;
+const ID_HIDE_SINGLE: i32 = 132;
+const ID_HANDOFF: i32 = 133;
+const ID_SHOW_METADATA: i32 = 134;
+const ID_HIDE_UNSUPPORTED: i32 = 135;
 
 // Layout, in device-independent pixels.
 const WIDTH: i32 = 380;
@@ -145,11 +149,16 @@ impl Layout {
         l.number(ID_INTERVAL_LABEL, ID_INTERVAL, ID_INTERVAL_SPIN, "Playback check interval (ms)");
         l.number(ID_PAUSE_LABEL, ID_PAUSE, ID_PAUSE_SPIN, "Time to pause sync after a click (ms)");
         l.y += 6;
+        l.header(ID_SOURCES, "Playback sources");
+        l.check(ID_SWITCHING, "Enable playback source switching");
+        l.check(ID_HIDE_SINGLE, "Hide switch button for a single source");
+        l.check(ID_HANDOFF, "Pause current source and play the new one");
+        l.check(ID_SHOW_METADATA, "Show app and track title on hover");
+        l.check(ID_HIDE_UNSUPPORTED, "Hide unsupported skip buttons");
+        l.y += 6;
         l.header(ID_ABOUT, "About");
         l.text(ID_VERSION, &format!("Taskplay Updated, version {}", env!("CARGO_PKG_VERSION")));
         l.y += 4;
-        l.text(ID_FEEDBACK, "Got a suggestion or found a bug?");
-        l.text(ID_CONTRIBUTE, "Feel free to contribute to the project:");
         l.put(ID_LINK, Kind::Link, "Taskplay on GitHub", rect(MARGIN, l.y, 0, 20)); // width is measured
         l.y += 20 + 18;
         let ok_x = WIDTH - MARGIN - 2 * BUTTON_WIDTH - 8;
@@ -513,6 +522,7 @@ impl Window {
                     _ if id == IDOK.0 => self.ok(),
                     _ if id == IDCANCEL.0 => self.close(),
                     ID_SYNC if code == BN_CLICKED => self.update_sync_fields(),
+                    ID_SWITCHING if code == BN_CLICKED => self.update_source_fields(),
                     ID_LINK if code == BN_CLICKED => unsafe {
                         ShellExecuteW(Some(self.hwnd), w!("open"), PROJECT_URL, None, None, SW_SHOWNORMAL);
                     },
@@ -742,6 +752,12 @@ impl Window {
         self.set_checked(ID_SHOW_PREVIOUS, s.show_previous);
         self.set_checked(ID_HIDE_SKIP_WHILE_PAUSED, s.hide_skip_while_paused);
         self.set_checked(ID_SYNC, s.sync_enabled);
+        self.set_checked(ID_SWITCHING, s.switching);
+        self.set_checked(ID_HIDE_SINGLE, s.hide_single);
+        self.set_checked(ID_HANDOFF, s.handoff);
+        self.set_checked(ID_SHOW_METADATA, s.show_metadata);
+        self.set_checked(ID_HIDE_UNSUPPORTED, s.hide_unsupported);
+        self.update_source_fields();
         for (spin, range, value) in [
             (ID_INTERVAL_SPIN, SYNC_INTERVAL_MS, s.sync_interval_ms),
             (ID_PAUSE_SPIN, PAUSE_AFTER_CLICK_MS, s.pause_after_click_ms),
@@ -754,6 +770,15 @@ impl Window {
             }
         }
         self.update_sync_fields();
+    }
+
+    fn update_source_fields(&self) {
+        let enabled = self.checked(ID_SWITCHING);
+        for id in [ID_HIDE_SINGLE, ID_HANDOFF, ID_SHOW_METADATA, ID_HIDE_UNSUPPORTED] {
+            unsafe {
+                let _ = EnableWindow(self.control(id), enabled);
+            }
+        }
     }
 
     /// The interval fields only matter while sync is on.
@@ -805,6 +830,11 @@ impl Window {
                 initial.pause_after_click_ms,
             ),
             hide_skip_while_paused: self.checked(ID_HIDE_SKIP_WHILE_PAUSED),
+            switching: self.checked(ID_SWITCHING),
+            hide_single: self.checked(ID_HIDE_SINGLE),
+            handoff: self.checked(ID_HANDOFF),
+            show_metadata: self.checked(ID_SHOW_METADATA),
+            hide_unsupported: self.checked(ID_HIDE_UNSUPPORTED),
         };
         settings.save(&mut SettingsStore)?;
         // Rewritten even if unchanged, so the entry follows the exe if it moved.
