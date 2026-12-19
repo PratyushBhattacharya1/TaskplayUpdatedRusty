@@ -1,0 +1,10 @@
+phase,working set MiB,private MiB,handles,threads,GDI objects,USER objects
+baseline median,19.1328,2.9258,214.0,11.0,34.0,18.0
+rounds 1-10 after removal median,20.0957,3.6914,254.5,14.5,34.0,21.0
+rounds 11-20 after removal median,20.457,4.0078,269.0,16.0,34.0,23.0
+rounds 21-30 after removal median,20.9648,4.4707,279.0,16.0,34.0,23.0
+rounds 31-40 after removal median,21.1953,4.9727,272.0,15.0,34.0,22.0
+rounds 41-50 after removal median,21.4844,5.2031,272.0,15.0,34.0,22.0
+rounds 51-60 after removal median,22.1445,5.8711,272.0,15.0,34.0,22.0
+final cooldown 10 samples median,22.0586,6.0117,259.5,13.5,34.0,20.5
+peak observed,22.2344,6.0625,290.0,18.0,34.0,25.0

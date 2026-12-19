@@ -1,0 +1,10 @@
+run,variant,rounds,KiB per round,first 10 MiB,last 10 MiB,first 10 handles,last 10 handles,first 10 threads,last 10 threads
+windows,full,70,53.01,3.189,6.359,217.0,236.0,17.0,17.0
+windows,noevent,70,49.17,3.076,5.926,226.5,237.0,19.0,17.0
+windows,plain,70,40.29,2.738,4.99,196.5,206.0,14.5,14.0
+windows,reset,70,50.41,3.205,6.137,229.0,239.0,19.0,17.0
+windows,v4.0,70,48.49,3.223,5.82,235.0,244.0,16.0,14.0
+os-check,empty,40,-1.47,1.141,1.086,92.0,92.0,3.0,1.0
+os-check,list,40,15.32,2.74,3.109,202.0,191.0,17.0,13.0
+os-check,manager,40,16.35,2.773,3.219,197.0,195.0,17.0,14.0
+os-check,watcher,40,23.59,2.838,3.555,219.5,227.0,17.5,17.0

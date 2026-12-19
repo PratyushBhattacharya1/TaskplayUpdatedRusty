@@ -28,6 +28,10 @@ Rust 4.0.0 at `288fe93` was compared with the 4.1.0 source-switching build on th
 - Eight simulated left-click tray callbacks on the release switch icon changed the tray between two and four icons as sources cycled. Alpha remained playing and Beta remained paused. This checks the callback path. Physical pointer input and the right-click picker were not exercised end to end.
 - An isolated settings build confirmed handoff was unchecked, the dependent controls disabled with switching, and Cancel preserved the defaults. The normal settings key also had handoff disabled.
 
+## Follow-up after review
+
+See the [endurance and memory investigation](endurance.md) for the reviewed build at d4a2dea, including 720 switch requests and two follow-up control experiments.
+
 ## Executable SHA-256
 
 - 4.0.0 `397B8AFD74052B456E899531E91EB4172CE7BBFD00E869FB427EB1F3AD0BF9D6`
