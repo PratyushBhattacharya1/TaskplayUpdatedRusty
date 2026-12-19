@@ -30,18 +30,44 @@ fn data(hwnd: HWND, id: u32, icon: HICON, tip: &str) -> NOTIFYICONDATAW {
 
 /// Adds an icon; returns whether it is now in the notification area.
 pub fn add(hwnd: HWND, id: u32, icon: HICON, tip: &str) -> bool {
-    let mut data = data(hwnd, id, icon, tip);
-    let added = unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.as_bool();
+    register(data(hwnd, id, icon, tip), |op, data| unsafe { Shell_NotifyIconW(op, data).as_bool() })
+}
+
+fn register(
+    mut data: NOTIFYICONDATAW,
+    mut notify: impl FnMut(windows::Win32::UI::Shell::NOTIFY_ICON_MESSAGE, &NOTIFYICONDATAW) -> bool,
+) -> bool {
+    let added = notify(NIM_ADD, &data);
     // When the shell is busy (for example right after sign-in) NIM_ADD can
     // report failure even though the icon was added, so check by updating it.
-    if !added && !modify(hwnd, id, icon, tip) {
+    if !added && !notify(NIM_MODIFY, &data) {
         return false;
     }
     data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
-    unsafe {
-        let _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
+    // The window procedure only understands version 4 callbacks. Roll back
+    // an unusable icon so the normal retry timer can register it again.
+    if !notify(NIM_SETVERSION, &data) {
+        notify(NIM_DELETE, &data);
+        return false;
     }
     true
+}
+
+#[test]
+fn registration_requires_version_four_even_after_recovering_a_duplicate() {
+    for added in [false, true] {
+        let mut calls = vec![];
+        assert!(!register(NOTIFYICONDATAW::default(), |op, _| {
+            calls.push(op);
+            op != NIM_SETVERSION && (op != NIM_ADD || added)
+        }));
+        let mut expected = vec![NIM_ADD];
+        if !added {
+            expected.push(NIM_MODIFY);
+        }
+        expected.extend([NIM_SETVERSION, NIM_DELETE]);
+        assert_eq!(calls, expected);
+    }
 }
 
 /// Changes an icon's image and tooltip.

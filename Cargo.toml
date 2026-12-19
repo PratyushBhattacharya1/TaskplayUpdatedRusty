@@ -2,7 +2,7 @@
 name = "taskplay"
 version = "4.0.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 description = "Previous / play-pause / next media buttons in the Windows notification area"
 license = "GPL-3.0-only"
 repository = "https://github.com/PratyushBhattacharya1/TaskplayUpdatedRusty"

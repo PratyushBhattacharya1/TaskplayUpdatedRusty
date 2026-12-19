@@ -318,7 +318,7 @@ impl App {
 
     fn on_playback_state(&self, playing: bool) {
         let mut gate = self.gate.get();
-        let open = gate.is_open(Instant::now());
+        let open = gate.accepts_update(self.settings.get().sync_enabled, Instant::now());
         self.gate.set(gate);
         if open {
             self.set_playing(playing);
@@ -333,7 +333,10 @@ impl App {
 
     fn reload_settings(&self) {
         let settings = load_settings();
-        self.settings.set(settings);
+        let previous = self.settings.replace(settings);
+        if previous.sync_enabled != settings.sync_enabled {
+            self.gate.set(SyncGate::default());
+        }
         self.watcher
             .configure(settings.sync_enabled, Duration::from_millis(settings.sync_interval_ms.into()));
         self.sync_tray();

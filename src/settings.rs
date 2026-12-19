@@ -211,6 +211,38 @@ mod tests {
     }
 
     #[test]
+    fn csharp_settings_survive_loading_and_saving() {
+        // Keep these independent of the Rust constants so renames fail the test.
+        let mut store = MemoryStore(HashMap::from([
+            ("DarkMode".into(), RawValue::Dword(1)),
+            ("ShowNextButton".into(), RawValue::Dword(0)),
+            ("ShowPrevButton".into(), RawValue::Dword(1)),
+            ("SyncEnabled".into(), RawValue::Dword(0)),
+            ("SyncInterval".into(), RawValue::Text("10000".into())),
+            ("PauseSyncAfterClick".into(), RawValue::Text("0".into())),
+            ("DontShowSkipWhilePaused".into(), RawValue::Dword(1)),
+        ]));
+        let original = store.0.clone();
+        let settings = Settings::load(&mut store, false);
+        assert_eq!(
+            settings,
+            Settings {
+                dark_icons: true,
+                show_next: false,
+                show_previous: true,
+                sync_enabled: false,
+                sync_interval_ms: 10000,
+                pause_after_click_ms: 0,
+                hide_skip_while_paused: true,
+            }
+        );
+        assert_eq!(store.0, original);
+        store.0.clear();
+        settings.save(&mut store).unwrap();
+        assert_eq!(store.0, original);
+    }
+
+    #[test]
     fn existing_values_are_read_not_overwritten() {
         let mut store = MemoryStore::default();
         store.set(names::SHOW_NEXT, RawValue::Dword(0)).unwrap();

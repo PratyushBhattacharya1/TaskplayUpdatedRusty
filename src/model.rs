@@ -92,11 +92,16 @@ pub struct SyncGate {
 }
 
 impl SyncGate {
+    /// An in-flight poll can finish after the user disables sync.
+    pub fn accepts_update(&mut self, enabled: bool, now: Instant) -> bool {
+        enabled && self.is_open(now)
+    }
+
     pub fn close_for(&mut self, now: Instant, duration: Duration) {
         self.closed_until = now.checked_add(duration);
     }
 
-    pub fn is_open(&mut self, now: Instant) -> bool {
+    fn is_open(&mut self, now: Instant) -> bool {
         match self.closed_until {
             Some(until) if now < until => false,
             _ => {
@@ -193,6 +198,15 @@ mod tests {
     fn plan_ignores_icons_that_are_leaving_anyway() {
         let plan = plan_tray([false, false, true], [true, false, false]);
         assert_eq!(plan, TrayChanges { remove: [false, false, true], add: [true, false, false] });
+    }
+
+    #[test]
+    fn disabled_sync_rejects_late_polls_even_after_the_pause() {
+        let mut gate = SyncGate::default();
+        let now = Instant::now();
+        gate.close_for(now, Duration::from_secs(1));
+        assert!(!gate.accepts_update(false, now + Duration::from_secs(2)));
+        assert!(gate.accepts_update(true, now + Duration::from_secs(2)));
     }
 
     #[test]
