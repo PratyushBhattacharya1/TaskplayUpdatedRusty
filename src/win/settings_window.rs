@@ -69,6 +69,7 @@ const ID_DARK_ICONS: i32 = 102;
 const ID_SHOW_NEXT: i32 = 103;
 const ID_SHOW_PREVIOUS: i32 = 104;
 const ID_HIDE_SKIP_WHILE_PAUSED: i32 = 105;
+const ID_ANIMATE_ICONS: i32 = 106;
 const ID_SYNC_HEADER: i32 = 110;
 const ID_SYNC: i32 = 111;
 const ID_INTERVAL_LABEL: i32 = 112;
@@ -139,6 +140,7 @@ impl Layout {
         l.header(ID_GENERAL, "General");
         l.check(ID_START_WITH_WINDOWS, "Start Taskplay with Windows");
         l.check(ID_DARK_ICONS, "Dark taskbar icons");
+        l.check(ID_ANIMATE_ICONS, "Animate icons");
         l.check(ID_SHOW_NEXT, "Show next song button");
         l.check(ID_SHOW_PREVIOUS, "Show previous song button");
         l.check(ID_HIDE_SKIP_WHILE_PAUSED, "Hide song change buttons while paused");
@@ -751,6 +753,7 @@ impl Window {
         let s = self.initial;
         self.set_checked(ID_START_WITH_WINDOWS, registry::start_with_windows());
         self.set_checked(ID_DARK_ICONS, s.dark_icons);
+        self.set_checked(ID_ANIMATE_ICONS, s.animate_icons);
         self.set_checked(ID_SHOW_NEXT, s.show_next);
         self.set_checked(ID_SHOW_PREVIOUS, s.show_previous);
         self.set_checked(ID_HIDE_SKIP_WHILE_PAUSED, s.hide_skip_while_paused);
@@ -825,6 +828,7 @@ impl Window {
         let initial = self.initial;
         let settings = Settings {
             dark_icons: self.checked(ID_DARK_ICONS),
+            animate_icons: self.checked(ID_ANIMATE_ICONS),
             show_next: self.checked(ID_SHOW_NEXT),
             show_previous: self.checked(ID_SHOW_PREVIOUS),
             sync_enabled: self.checked(ID_SYNC),

@@ -22,6 +22,7 @@ pub mod names {
     pub const SHOW_METADATA: &str = "ShowSourceMetadata";
     pub const HIDE_UNSUPPORTED: &str = "HideUnsupportedControls";
     pub const DARK_ICONS: &str = "DarkMode";
+    pub const ANIMATE_ICONS: &str = "AnimateIcons";
     pub const SHOW_NEXT: &str = "ShowNextButton";
     pub const SHOW_PREVIOUS: &str = "ShowPrevButton";
     pub const SYNC_ENABLED: &str = "SyncEnabled";
@@ -39,6 +40,8 @@ pub struct Settings {
     pub hide_unsupported: bool,
     /// Use the dark glyphs, which suit a light taskbar.
     pub dark_icons: bool,
+    /// Play a short animation when an icon is clicked or play/pause changes.
+    pub animate_icons: bool,
     pub show_next: bool,
     pub show_previous: bool,
     /// Follow what is actually playing (Windows media sessions) instead of
@@ -59,6 +62,7 @@ impl Settings {
     pub fn defaults(light_taskbar: bool) -> Self {
         Settings {
             dark_icons: light_taskbar,
+            animate_icons: true,
             switching: true,
             hide_single: true,
             handoff: false,
@@ -80,6 +84,7 @@ impl Settings {
         let d = Self::defaults(light_taskbar);
         Settings {
             dark_icons: load_bool(store, names::DARK_ICONS, d.dark_icons),
+            animate_icons: load_bool(store, names::ANIMATE_ICONS, d.animate_icons),
             switching: load_bool(store, names::SWITCHING, d.switching),
             hide_single: load_bool(store, names::HIDE_SINGLE, d.hide_single),
             handoff: load_bool(store, names::HANDOFF, d.handoff),
@@ -103,6 +108,7 @@ impl Settings {
         let flag = |b: bool| RawValue::Dword(b.into());
         let ms = |n: u32| RawValue::Text(n.to_string());
         store.set(names::DARK_ICONS, flag(self.dark_icons))?;
+        store.set(names::ANIMATE_ICONS, flag(self.animate_icons))?;
         store.set(names::SWITCHING, flag(self.switching))?;
         store.set(names::HIDE_SINGLE, flag(self.hide_single))?;
         store.set(names::HANDOFF, flag(self.handoff))?;
@@ -210,7 +216,7 @@ mod tests {
         assert_eq!(store.get(names::SHOW_NEXT), Some(RawValue::Dword(1)));
         assert_eq!(store.get(names::SYNC_INTERVAL), Some(RawValue::Text("500".into())));
         assert_eq!(store.get(names::PAUSE_AFTER_CLICK), Some(RawValue::Text("3000".into())));
-        assert_eq!(store.0.len(), 12);
+        assert_eq!(store.0.len(), 13);
     }
 
     #[test]
@@ -224,6 +230,7 @@ mod tests {
         let mut store = MemoryStore::default();
         let settings = Settings {
             dark_icons: true,
+            animate_icons: false,
             show_next: false,
             show_previous: true,
             sync_enabled: false,
@@ -253,6 +260,7 @@ mod tests {
             ("DontShowSkipWhilePaused".into(), RawValue::Dword(1)),
         ]));
         let mut expected = store.0.clone();
+        expected.insert("AnimateIcons".into(), RawValue::Dword(1));
         expected.insert("SourceSwitching".into(), RawValue::Dword(1));
         expected.insert("HideSingleSource".into(), RawValue::Dword(1));
         expected.insert("PlaybackHandoff".into(), RawValue::Dword(0));
@@ -263,6 +271,7 @@ mod tests {
             settings,
             Settings {
                 dark_icons: true,
+                animate_icons: true,
                 show_next: false,
                 show_previous: true,
                 sync_enabled: false,

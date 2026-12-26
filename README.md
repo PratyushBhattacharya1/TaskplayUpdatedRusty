@@ -40,6 +40,7 @@ Click **OK** to apply changes immediately. Players that do not report a session 
 | --- | --- |
 | Start Taskplay with Windows | Runs the current executable when you sign in. |
 | Dark taskbar icons | Uses dark icons for a light taskbar. The first run follows your taskbar theme. |
+| Animate icons | Plays a short animation when you click an icon or playback starts or stops. Enabled by default. Icons stay still when Windows' **Animation effects** setting is off. |
 | Show next / previous song button | Controls each skip button independently. |
 | Hide song change buttons while paused | Hides both skip buttons when Taskplay shows Play. |
 | Enable playback state sync | Follows external playback changes. When disabled, Play/Pause clicks and changes of source still update the icon. |
@@ -56,6 +57,10 @@ Click **OK** to apply changes immediately. Players that do not report a session 
 ### Playback source switching in 4.1
 
 With two muted test players and two additional Windows sessions, median launch time rose from 202 to 205 ms. The working set rose from 18.00 to 19.38 MiB. See the [Rust 4.0 and 4.1 comparison](benchmarks/windows-x64/playback-sources/README.md) for the raw data and test limits.
+
+### Icon animations
+
+Animations add no measurable cost while idle. An animated click uses 12 to 20 ms of processor time in total, up from 1 to 4 ms, mostly in Explorer. See the [measurements and limits](benchmarks/windows-x64/icon-animation/README.md).
 
 ### Rust 4.0 compared with C#
 
