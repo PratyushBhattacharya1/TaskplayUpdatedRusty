@@ -1,5 +1,5 @@
 # Temporary: films each tray icon on a real taskbar while it is clicked.
-param([string]$Exe, [string]$Out)
+param([string]$Exe, [string]$Out, [switch]$Brief)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
@@ -15,7 +15,7 @@ public static class Film {
   public static void Effects(bool on) { SystemParametersInfoW(0x1043, 0, (IntPtr)(on ? 1 : 0), 3); }
   public static bool Find(int icon, out Rect r) { var id = new IconId { Size = Marshal.SizeOf(typeof(IconId)), Window = FindWindowW("TaskplayTrayWindow", null), Id = icon }; return Shell_NotifyIconGetRect(ref id, out r) == 0; }
   public static string Shoot(int icon, int clicks, int gap, string file) {
-    Rect r; if (!Find(icon, out r)) return "icon " + icon + ": not shown";
+    Rect r; bool found = Find(icon, out r); if (!found) { r.Left = 740; r.Right = 940; r.Top = 728; r.Bottom = 768; }
     timeBeginPeriod(1);
     int w = r.Right - r.Left, h = r.Bottom - r.Top; var frames = new List<Bitmap>(); var times = new List<double>(); byte[] last = null; int shots = 0, sent = 0;
     var clock = Stopwatch.StartNew(); double end = 100 + clicks * gap + 600;
@@ -29,7 +29,7 @@ public static class Film {
       Thread.Sleep(2);
     }
     using (var strip = new Bitmap(Math.Max(1, frames.Count) * (w * 4 + 4), h * 4)) { using (var g = Graphics.FromImage(strip)) { g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor; g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half; for (int i = 0; i < frames.Count; i++) g.DrawImage(frames[i], i * (w * 4 + 4), 0, w * 4, h * 4); } strip.Save(file); }
-    return String.Format("icon {0} at {1},{2} {3}x{4}: {5} shots, {6} distinct images, at ms after click: {7}", icon, r.Left, r.Top, w, h, shots, frames.Count, String.Join(" ", times.ConvertAll(x => Math.Round(x).ToString())));
+    return (found ? "" : "(position unknown, filmed the whole tray) ") + String.Format("icon {0} at {1},{2} {3}x{4}: {5} shots, {6} distinct images, at ms after click: {7}", icon, r.Left, r.Top, w, h, shots, frames.Count, String.Join(" ", times.ConvertAll(x => Math.Round(x).ToString())));
   }
   public static void Screen(string file) { using (var b = new Bitmap(524, 48)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(500, 720, 0, 0, b.Size); b.Save(file); } }
 }
@@ -38,6 +38,7 @@ New-Item $Out -ItemType Directory -Force | Out-Null
 $app = Start-Process $Exe -PassThru
 Start-Sleep 4
 try {
+  if ($Brief) { [Film]::Screen("$Out\screen.png"); foreach ($i in 1, 2, 3) { [Film]::Shoot($i, 1, 0, "$Out\b$i.png") }; return }
   [Film]::Screen("$Out\screen.png")
   foreach ($i in 1, 2, 2, 3, 4) { $n++; [Film]::Shoot($i, 1, 0, "$Out\icon$i-$n.png") }
   'Play clicked twice 90 ms apart:'; [Film]::Shoot(2, 2, 90, "$Out\reverse.png")
