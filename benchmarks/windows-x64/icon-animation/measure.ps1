@@ -4,7 +4,7 @@ Compares the cost of two Taskplay builds while idle and while icons are clicked.
 
 .DESCRIPTION
 Runs the old build, the new build and the new build with "Animate icons" off,
-then the same again in reverse order. Takes about two minutes. Clicks are posted
+then the same again in reverse order. Takes about three minutes. Clicks are posted
 to Taskplay's own window, but they press the real media keys, so close your media
 players first. Exit Taskplay before starting. Your settings are put back afterwards.
 

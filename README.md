@@ -58,6 +58,10 @@ Click **OK** to apply changes immediately. Players that do not report a session 
 
 With two muted test players and two additional Windows sessions, median launch time rose from 202 to 205 ms. The working set rose from 18.00 to 19.38 MiB. See the [Rust 4.0 and 4.1 comparison](benchmarks/windows-x64/playback-sources/README.md) for the raw data and test limits.
 
+### Icon animations
+
+Animations add no measurable cost while idle. An animated click uses 12 to 20 ms of processor time in total, up from 1 to 4 ms, mostly in Explorer. See the [measurements and limits](benchmarks/windows-x64/icon-animation/README.md).
+
 ### Rust 4.0 compared with C#
 
 On one Windows machine, the Rust release reached three registered tray icons about five times faster and used about 26 MiB less resident memory during active playback. Its single executable was about 35 KiB larger than the C# executable, DLL and configuration file combined.
