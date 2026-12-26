@@ -1,0 +1,34 @@
+# Temporary: finds out where Windows puts notification-area icons.
+name: Icon order
+on:
+  push:
+    branches: [claude/gracious-keller-fyxjzk]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe
+        shell: powershell
+        run: |
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          function Restart-Shell { Stop-Process -Name explorer -Force; Start-Sleep 7; if (!(Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer; Start-Sleep 7 } }
+          & C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /platform:x64 /out:probe.exe /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Core.dll tests\tmp\order.cs
+          Set-ItemProperty HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer EnableAutoTray 0 -Type DWord
+          Restart-Shell
+          Copy-Item probe.exe forward.exe; Copy-Item probe.exe backward.exe
+          .\forward.exe first 1,2,3,4 | Out-String -Width 9999
+          .\backward.exe first 4,3,2,1 | Out-String -Width 9999
+          .\forward.exe again 1,2,3,4 | Out-String -Width 9999
+          .\forward.exe again 4,3,2,1 | Out-String -Width 9999
+          Restart-Shell; 'Explorer restarted'
+          .\forward.exe again 1,2,3,4 | Out-String -Width 9999
+          .\backward.exe again 4,3,2,1 | Out-String -Width 9999
+          exit 0
