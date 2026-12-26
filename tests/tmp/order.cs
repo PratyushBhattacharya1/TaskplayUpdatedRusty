@@ -16,11 +16,14 @@ static class P {
   static void Add(params int[] ids) { foreach (int i in ids) { var d = Make(i); if (!Shell_NotifyIconW(0, ref d)) Console.WriteLine("add " + i + " refused"); d.Version = 4; Shell_NotifyIconW(4, ref d); } Wait(1200); }
   static void Remove(params int[] ids) { foreach (int i in ids) { var d = Make(i); Shell_NotifyIconW(2, ref d); } Wait(800); }
   static void Wait(int ms) { var t = Environment.TickCount; while (Environment.TickCount - t < ms) { Application.DoEvents(); Thread.Sleep(10); } }
-  static bool Find(int i, out Rect r) { var id = new IconId { Size = Marshal.SizeOf(typeof(IconId)), Window = w.Handle, Id = i }; return Shell_NotifyIconGetRect(ref id, out r) == 0; }
+  [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string c, string n);
+  [DllImport("user32")] static extern bool PostMessageW(IntPtr w, int m, IntPtr a, IntPtr b);
+  static string[] names = { "1", "2", "3", "4" }; static IntPtr Owner() { return names[0] == "1" ? w.Handle : FindWindowW("TaskplayTrayWindow", null); }
+  static bool Find(int i, out Rect r) { var id = new IconId { Size = Marshal.SizeOf(typeof(IconId)), Window = Owner(), Id = i }; return Shell_NotifyIconGetRect(ref id, out r) == 0; }
   static void Show(string what) {
     var at = new List<KeyValuePair<int, int>>(); for (int i = 1; i <= 4; i++) { Rect r; if (Find(i, out r)) at.Add(new KeyValuePair<int, int>(r.L, i)); }
     bool hidden = at.Count > 1 && at.Select(a => a.Key).Distinct().Count() == 1;
-    Console.WriteLine("  " + what.PadRight(52) + (hidden ? "all in the overflow menu" : string.Join(" ", at.OrderBy(a => a.Key).Select(a => "" + a.Value)))); }
+    Console.WriteLine("  " + what.PadRight(52) + (hidden ? "all in the overflow menu" : string.Join(" ", at.OrderBy(a => a.Key).Select(a => names[a.Value - 1])))); }
   static void Overflow(string name) {
     Rect r; if (!Find(1, out r)) return; SetCursorPos((r.L + r.R) / 2, (r.T + r.B) / 2); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); Wait(1500);
     using (var b = new Bitmap(400, 250)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(Math.Max(0, r.L - 200), r.T - 200, 0, 0, b.Size); var m = new MemoryStream(); b.Save(m, ImageFormat.Png); Console.WriteLine("IMAGE " + name + ".png " + Convert.ToBase64String(m.ToArray())); }
@@ -29,6 +32,9 @@ static class P {
     using (var k = Registry.CurrentUser.OpenSubKey(@"Control Panel\NotifyIconSettings")) { if (k == null) return; foreach (var n in k.GetSubKeyNames()) using (var s = k.OpenSubKey(n, true)) if (("" + s.GetValue("ExecutablePath")).EndsWith(exe, StringComparison.OrdinalIgnoreCase)) s.SetValue("IsPromoted", 1, RegistryValueKind.DWord); } Wait(1500); }
   [STAThread] static void Main(string[] a) {
     SetProcessDPIAware(); w = new NativeWindow(); w.CreateHandle(new CreateParams { Caption = "probe" }); string exe = Path.GetFileName(Application.ExecutablePath); int[] order = a[1].Split(',').Select(int.Parse).ToArray();
+    if (a[0] == "app") { names = new[] { "Previous", "Play", "Next", "Switch" }; Show(a[1]); if (a.Length > 2) { PostMessageW(Owner(), 0x8001, IntPtr.Zero, (IntPtr)(2 << 16 | 0x202)); Wait(700); Show("  after clicking Play"); } return; }
+    if (a[0] == "promote") { Promote(a[1]); return; }
+    if (a[0] == "late") { Console.WriteLine(exe + " late"); Add(3, 2, 1); Rect x, y; if (Find(1, out x) && Find(2, out y) && x.L == y.L) Promote(exe); Show("adding 3 2 1"); Remove(1, 2, 3); Add(4); Promote(exe); Add(3, 2, 1); Show("others taken out, new 4 added, then 3 2 1 again"); Remove(1, 2, 3, 4); return; }
     Console.WriteLine(exe + " " + a[0] + ", adding " + a[1]);
     Add(order); Show("after adding");
     if (a[0] == "first") { Rect x, y; if (Find(1, out x) && Find(2, out y) && x.L == y.L) { Overflow(exe); Promote(exe); Show("shown on the taskbar"); } }
