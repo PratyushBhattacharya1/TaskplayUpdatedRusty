@@ -31,10 +31,11 @@ static class P {
   static void Promote(string exe) {
     using (var k = Registry.CurrentUser.OpenSubKey(@"Control Panel\NotifyIconSettings")) { if (k == null) return; foreach (var n in k.GetSubKeyNames()) using (var s = k.OpenSubKey(n, true)) if (("" + s.GetValue("ExecutablePath")).EndsWith(exe, StringComparison.OrdinalIgnoreCase)) s.SetValue("IsPromoted", 1, RegistryValueKind.DWord); } Wait(1500); }
   [STAThread] static void Main(string[] a) {
-    SetProcessDPIAware(); w = new NativeWindow(); w.CreateHandle(new CreateParams { Caption = "probe" }); string exe = Path.GetFileName(Application.ExecutablePath); int[] order = a[1].Split(',').Select(int.Parse).ToArray();
+    SetProcessDPIAware(); w = new NativeWindow(); w.CreateHandle(new CreateParams { Caption = "probe" }); string exe = Path.GetFileName(Application.ExecutablePath);
     if (a[0] == "app") { names = new[] { "Previous", "Play", "Next", "Switch" }; Show(a[1]); if (a.Length > 2) { PostMessageW(Owner(), 0x8001, IntPtr.Zero, (IntPtr)(2 << 16 | 0x202)); Wait(700); Show("  after clicking Play"); } return; }
     if (a[0] == "promote") { Promote(a[1]); return; }
     if (a[0] == "late") { Console.WriteLine(exe + " late"); Add(3, 2, 1); Rect x, y; if (Find(1, out x) && Find(2, out y) && x.L == y.L) Promote(exe); Show("adding 3 2 1"); Remove(1, 2, 3); Add(4); Promote(exe); Add(3, 2, 1); Show("others taken out, new 4 added, then 3 2 1 again"); Remove(1, 2, 3, 4); return; }
+    int[] order = a[1].Split(',').Select(int.Parse).ToArray();
     Console.WriteLine(exe + " " + a[0] + ", adding " + a[1]);
     Add(order); Show("after adding");
     if (a[0] == "first") { Rect x, y; if (Find(1, out x) && Find(2, out y) && x.L == y.L) { Overflow(exe); Promote(exe); Show("shown on the taskbar"); } }
