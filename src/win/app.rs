@@ -280,7 +280,8 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             app.sync_tray();
         }
         WM_TIMER if wparam.0 == ANIMATION_TIMER => app.show_frames(),
-        // Moving the taskbar changes the work area, which is a setting.
+        // The icons may need another size. Windows 11 sends only the first and
+        // third of these when the display scaling changes.
         WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_DISPLAYCHANGE | WM_DPICHANGED => {
             theme::update_menus();
             app.sync_tray_in(DISPLAY_DELAY_MS);
@@ -466,8 +467,8 @@ impl App {
     }
 
     fn on_taskbar_created(&self) {
-        // Explorer restarted, and our icons went with it. It also says so when
-        // the display scaling changes, with the icons still there.
+        // Explorer restarted, and our icons went with it. Windows 10 also says
+        // so when the display scaling changes, with the icons still there.
         self.shown.set([false; 4]);
         self.showing.take();
         theme::update_menus();
