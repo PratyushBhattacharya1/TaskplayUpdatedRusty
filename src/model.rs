@@ -14,12 +14,13 @@ pub enum Button {
 }
 
 impl Button {
-    /// Left-to-right order in the notification area. The shell places a newly
-    /// added icon after the ones already there, so icons are always added in
-    /// this order (see [`plan_tray`]).
-    pub const TRAY_ORDER: [Button; 4] = [Button::Previous, Button::PlayPause, Button::Next, Button::Switch];
+    /// The order to add the icons in. The shell puts an icon it hasn't seen
+    /// before to the left of the others, so this is right to left. After that it
+    /// remembers the icon's place, even if the icon is added again. `Switch` is
+    /// last because it often appears later than the rest.
+    pub const TRAY_ORDER: [Button; 4] = [Button::Next, Button::PlayPause, Button::Previous, Button::Switch];
 
-    /// Position in [`Button::TRAY_ORDER`], used to index `[_; 4]` arrays.
+    /// Position in `[_; 4]` arrays.
     pub fn index(self) -> usize {
         match self {
             Button::Previous => 0,
@@ -29,7 +30,8 @@ impl Button {
         }
     }
 
-    /// The `uID` the icon is registered with.
+    /// The `uID` the icon is registered with. The shell remembers icons by it, so
+    /// a different ID would lose the place people have dragged an icon to.
     pub fn tray_id(self) -> u32 {
         self.index() as u32 + 1
     }
@@ -39,7 +41,7 @@ impl Button {
     }
 }
 
-/// Which buttons should be in the notification area, in [`Button::TRAY_ORDER`].
+/// Whether previous, play/pause and next should be in the notification area.
 pub fn visible_buttons(settings: &Settings, playing: bool) -> [bool; 3] {
     let skip_buttons = playing || !settings.hide_skip_while_paused;
     [settings.show_previous && skip_buttons, true, settings.show_next && skip_buttons]
@@ -77,33 +79,6 @@ pub fn tip_for(button: Button, playing: bool) -> &'static str {
     }
 }
 
-/// Icons to take out of and put into the notification area, in
-/// [`Button::TRAY_ORDER`]. Removals go first, then additions in order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TrayChanges<const N: usize> {
-    pub remove: [bool; N],
-    pub add: [bool; N],
-}
-
-/// Works out how to get from the icons that are `shown` to the ones that are
-/// `wanted` while keeping them in [`Button::TRAY_ORDER`].
-///
-/// New icons can only go after the existing ones, so when an icon has to
-/// appear to the left of one that is already shown, the icons from that point
-/// on are taken out and added again.
-pub fn plan_tray<const N: usize>(shown: [bool; N], wanted: [bool; N]) -> TrayChanges<N> {
-    let staying = |i: usize| shown[i] && wanted[i];
-    let first_reinsert = (0..N).find(|&i| wanted[i] && !shown[i] && (i + 1..N).any(staying));
-
-    let mut changes = TrayChanges { remove: [false; N], add: [false; N] };
-    for i in 0..N {
-        let reinsert = first_reinsert.is_some_and(|first| i >= first);
-        changes.remove[i] = shown[i] && (!wanted[i] || reinsert);
-        changes.add[i] = wanted[i] && (!shown[i] || reinsert);
-    }
-    changes
-}
-
 /// After the play/pause button is clicked, the playback state reported by
 /// Windows is ignored for a while so the optimistic icon change isn't undone
 /// before the player has reacted.
@@ -139,6 +114,12 @@ mod tests {
 
     fn settings(show_previous: bool, show_next: bool, hide_skip_while_paused: bool) -> Settings {
         Settings { show_previous, show_next, hide_skip_while_paused, ..Settings::defaults(false) }
+    }
+
+    #[test]
+    fn tray_ids_stay_the_same_between_versions() {
+        let buttons = [Button::Previous, Button::PlayPause, Button::Next, Button::Switch];
+        assert_eq!(buttons.map(Button::tray_id), [1, 2, 3, 4]);
     }
 
     #[test]
@@ -194,61 +175,6 @@ mod tests {
         assert_eq!(tray_visibility(&s, false, 2, skips), [false, true, false, true]);
         s.switching = false;
         assert_eq!(tray_visibility(&s, true, 2, skips), [true, true, true, false]);
-    }
-
-    #[test]
-    fn tray_plan_preserves_order_for_all_four_button_transitions() {
-        for from in 0..16 {
-            for to in 0..16 {
-                let mask = |n: usize| Button::TRAY_ORDER.map(|b| n & (1 << b.index()) != 0);
-                let (shown, wanted) = (mask(from), mask(to));
-                let plan = plan_tray(shown, wanted);
-                let kept = (0..4).filter(|&i| shown[i] && !plan.remove[i]);
-                let added = (0..4).filter(|&i| plan.add[i]);
-                assert!(kept.chain(added).eq((0..4).filter(|&i| wanted[i])));
-            }
-        }
-    }
-
-    #[test]
-    fn plan_from_nothing_adds_everything_wanted() {
-        let plan = plan_tray([false; 3], [true, true, false]);
-        assert_eq!(plan, TrayChanges { remove: [false; 3], add: [true, true, false] });
-    }
-
-    #[test]
-    fn plan_with_no_change_does_nothing() {
-        let plan = plan_tray([true, true, true], [true, true, true]);
-        assert_eq!(plan, TrayChanges { remove: [false; 3], add: [false; 3] });
-    }
-
-    #[test]
-    fn plan_removes_without_disturbing_the_rest() {
-        let plan = plan_tray([true, true, true], [false, true, false]);
-        assert_eq!(plan, TrayChanges { remove: [true, false, true], add: [false; 3] });
-    }
-
-    #[test]
-    fn plan_appends_on_the_right_directly() {
-        let plan = plan_tray([true, true, false], [true, true, true]);
-        assert_eq!(plan, TrayChanges { remove: [false; 3], add: [false, false, true] });
-    }
-
-    #[test]
-    fn plan_reinserts_to_put_an_icon_on_the_left() {
-        // Hide-while-paused, then playback starts: previous must go left of play/pause.
-        let plan = plan_tray([false, true, false], [true, true, true]);
-        assert_eq!(plan, TrayChanges { remove: [false, true, false], add: [true, true, true] });
-
-        // Only the icons from the insertion point on are re-added.
-        let plan = plan_tray([true, false, true], [true, true, true]);
-        assert_eq!(plan, TrayChanges { remove: [false, false, true], add: [false, true, true] });
-    }
-
-    #[test]
-    fn plan_ignores_icons_that_are_leaving_anyway() {
-        let plan = plan_tray([false, false, true], [true, false, false]);
-        assert_eq!(plan, TrayChanges { remove: [false, false, true], add: [true, false, false] });
     }
 
     #[test]

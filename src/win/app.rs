@@ -87,7 +87,7 @@ struct App {
     watcher: PlaybackWatcher,
     settings: Cell<Settings>,
     playing: Cell<bool>,
-    /// Which icons are in the notification area, in `Button::TRAY_ORDER`.
+    /// Which icons are in the notification area, by `Button::index`.
     shown: Cell<[bool; 4]>,
     showing: RefCell<[Option<Look>; 4]>,
     /// The image the shell last got for each icon. Kept because it may still
@@ -504,26 +504,21 @@ impl App {
         let skips =
             snapshot.sources.iter().find(|s| Some(s.id) == snapshot.selected).map(|s| (s.previous, s.next));
         let wanted = model::tray_visibility(&settings, playing, snapshot.sources.len(), skips);
-        let changes = model::plan_tray(shown, wanted);
-
-        for button in Button::TRAY_ORDER {
-            let i = button.index();
-            if changes.remove[i] {
-                tray::remove(self.hwnd, button.tray_id());
-                shown[i] = false;
-                showing[i] = None;
-            }
-        }
 
         let mut complete = true;
         for button in Button::TRAY_ORDER {
             let i = button.index();
             if !wanted[i] {
+                if shown[i] {
+                    tray::remove(self.hwnd, button.tray_id());
+                    shown[i] = false;
+                    showing[i] = None;
+                }
                 continue;
             }
             let tip = source_tip(button, model::tip_for(button, playing), &snapshot, settings);
             let look = Look { size, dark: settings.dark_icons, tip };
-            if changes.add[i] {
+            if !shown[i] {
                 if !self.draw(button, |icon| tray::add(self.hwnd, button.tray_id(), icon, &look.tip)) {
                     // Add the rest on the retry so they stay in order.
                     complete = false;
