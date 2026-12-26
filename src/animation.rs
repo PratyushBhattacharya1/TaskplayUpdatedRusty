@@ -1,10 +1,11 @@
-//! Short click animations for the notification-area icons: how they move, and
-//! drawing the frames. Nothing here depends on Windows.
+//! The notification-area icons: drawing them at any size, and their short click
+//! animations. Nothing here depends on Windows.
 //!
-//! At rest the icons come from `assets/icons`. The outlines below were measured
-//! from those files, so the first and last frames line up with them. Frames are
-//! drawn when they are needed rather than kept, because an animation is over in
-//! a quarter of a second and the app is idle nearly all the time.
+//! The outlines below were measured from the files in `assets/icons`. Drawing
+//! them keeps the icons sharp at every display scaling, not only at the sizes in
+//! the files. Frames are drawn when they are needed rather than kept, because an
+//! animation is over in a quarter of a second and the app is idle nearly all the
+//! time.
 
 use std::f32::consts::PI;
 use std::time::{Duration, Instant};
@@ -87,7 +88,8 @@ const SWITCH_ARROW: [Quad; 2] = [bar(1.0, 4.0, 10.0, 6.0), triangle([10.0, 1.0],
 const SWITCH_SHIFT: f32 = 0.5;
 
 /// Draws one frame as the contents of an icon resource. `playing` is the state
-/// play/pause is changing to and `t` is the animation's progress.
+/// play/pause is changing to and `t` is the animation's progress. An icon at
+/// rest is the last frame, 1.
 pub fn frame(button: Button, playing: bool, t: f32, size: usize, dark: bool) -> Vec<u8> {
     icon_image(&coverage(button, playing, t, size), size, if dark { 56 } else { 255 })
 }
@@ -188,7 +190,7 @@ fn icon_image(coverage: &[f32], size: usize, shade: u8) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    const SIZES: [usize; 5] = [16, 20, 24, 32, 48];
+    const SIZES: [usize; 8] = [12, 16, 20, 24, 28, 32, 40, 48];
 
     fn at(start: Instant, ms: u64) -> Instant {
         start + Duration::from_millis(ms)

@@ -2,7 +2,6 @@
 
 use std::time::{Duration, Instant};
 
-use crate::resources::*;
 use crate::settings::Settings;
 
 /// One of Taskplay's notification-area icons.
@@ -66,16 +65,15 @@ pub fn tray_visibility(
     [previous, play, next, switch]
 }
 
-/// The icon resource and tooltip for a button. The play/pause button shows
-/// what a click will do: pause while playing, play otherwise.
-pub fn icon_for(button: Button, playing: bool, dark_icons: bool) -> (u16, &'static str) {
-    let pick = |light: u16, dark: u16| if dark_icons { dark } else { light };
+/// The tooltip for a button. The play/pause button shows what a click will do:
+/// pause while playing, play otherwise.
+pub fn tip_for(button: Button, playing: bool) -> &'static str {
     match button {
-        Button::Previous => (pick(ICON_PREVIOUS, ICON_PREVIOUS_DARK), "Previous"),
-        Button::Switch => (pick(ICON_SWITCH, ICON_SWITCH_DARK), "Switch playback source"),
-        Button::Next => (pick(ICON_NEXT, ICON_NEXT_DARK), "Next"),
-        Button::PlayPause if playing => (pick(ICON_PAUSE, ICON_PAUSE_DARK), "Pause"),
-        Button::PlayPause => (pick(ICON_PLAY, ICON_PLAY_DARK), "Play"),
+        Button::Previous => "Previous",
+        Button::Switch => "Switch playback source",
+        Button::Next => "Next",
+        Button::PlayPause if playing => "Pause",
+        Button::PlayPause => "Play",
     }
 }
 
@@ -175,11 +173,10 @@ mod tests {
 
     #[test]
     fn icons_show_the_next_action_and_follow_the_theme() {
-        assert_eq!(icon_for(Button::PlayPause, false, false), (ICON_PLAY, "Play"));
-        assert_eq!(icon_for(Button::PlayPause, true, false), (ICON_PAUSE, "Pause"));
-        assert_eq!(icon_for(Button::PlayPause, true, true), (ICON_PAUSE_DARK, "Pause"));
-        assert_eq!(icon_for(Button::Next, false, true), (ICON_NEXT_DARK, "Next"));
-        assert_eq!(icon_for(Button::Previous, true, false), (ICON_PREVIOUS, "Previous"));
+        assert_eq!(tip_for(Button::PlayPause, false), "Play");
+        assert_eq!(tip_for(Button::PlayPause, true), "Pause");
+        assert_eq!(tip_for(Button::Next, false), "Next");
+        assert_eq!(tip_for(Button::Previous, true), "Previous");
     }
 
     #[test]

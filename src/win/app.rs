@@ -18,18 +18,18 @@ use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1D
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
 use windows::Win32::UI::Controls::{
-    ICC_STANDARD_CLASSES, ICC_UPDOWN_CLASS, INITCOMMONCONTROLSEX, InitCommonControlsEx, LoadIconWithScaleDown,
+    ICC_STANDARD_CLASSES, ICC_UPDOWN_CLASS, INITCOMMONCONTROLSEX, InitCommonControlsEx,
 };
 use windows::Win32::UI::Shell::{NIN_SELECT, NINF_KEY};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, ChangeWindowMessageFilterEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-    DestroyMenu, DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics, HICON, KillTimer,
-    MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_SEPARATOR, MF_STRING, MSG, MSGFLT_ALLOW,
-    MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SM_CXSMICON,
-    SM_MENUDROPALIGNMENT, SetForegroundWindow, SetTimer, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
-    TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TrackPopupMenuEx, TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_DESTROY,
-    WM_ENDSESSION, WM_LBUTTONUP, WM_NULL, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_TIMER, WNDCLASSEXW,
-    WS_EX_TOOLWINDOW, WS_POPUP,
+    AppendMenuW, ChangeWindowMessageFilterEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+    DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics, HICON, KillTimer, MB_ICONERROR,
+    MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_SEPARATOR, MF_STRING, MSG, MSGFLT_ALLOW, MessageBoxW,
+    PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SM_MENUDROPALIGNMENT,
+    SetForegroundWindow, SetTimer, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN,
+    TPM_RIGHTBUTTON, TrackPopupMenuEx, TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_LBUTTONUP, WM_NULL, WM_SETTINGCHANGE,
+    WM_SYSCOLORCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -38,10 +38,9 @@ use super::registry::{self, SettingsStore};
 use super::settings_window;
 use super::theme;
 use super::tray::{self, DrawnIcon, WM_TRAY_CALLBACK};
-use super::util::{hiword, int_resource, loword, signed_x, signed_y, wide};
+use super::util::{hiword, loword, signed_x, signed_y, wide};
 use crate::animation::{self, Animation};
 use crate::model::{self, Button, SyncGate};
-use crate::resources::{APP_ICON, ICON_FILES};
 use crate::settings::Settings;
 
 const WINDOW_CLASS: PCWSTR = w!("TaskplayTrayWindow");
@@ -52,9 +51,12 @@ const WM_PLAYBACK_STATE: u32 = WM_APP + 2;
 /// Posted by the settings window after it saved new settings.
 pub const WM_SETTINGS_SAVED: u32 = WM_APP + 3;
 
-/// Retries adding icons the shell refused (it may not be ready yet at sign-in).
-const RETRY_TIMER: usize = 1;
+/// Syncs the icons once more after a delay.
+const SYNC_TIMER: usize = 1;
+/// For icons the shell refused (it may not be ready yet at sign-in).
 const RETRY_DELAY_MS: u32 = 2000;
+/// For a change to the displays, so the taskbar can move or resize first.
+const DISPLAY_DELAY_MS: u32 = 500;
 /// Shows the next frame. Only runs while an icon is moving.
 const ANIMATION_TIMER: usize = 2;
 
@@ -69,23 +71,31 @@ const MENU_SOURCE: u32 = 4;
 /// Pressing Enter on a focused icon can report the key selection twice.
 const KEY_SELECT_REPEAT: Duration = Duration::from_millis(250);
 
+/// What an icon in the notification area looks like, or is moving to. The
+/// tooltip says "Play" or "Pause", so it tells those two icons apart as well.
+#[derive(PartialEq)]
+struct Look {
+    size: usize,
+    dark: bool,
+    tip: String,
+}
+
 struct App {
     hwnd: HWND,
     /// Broadcast when Explorer (and with it the notification area) restarts.
     taskbar_created: u32,
-    icons: Vec<(u16, HICON)>,
-    /// Width and height of the icons, in pixels.
-    icon_size: i32,
     watcher: PlaybackWatcher,
     settings: Cell<Settings>,
     playing: Cell<bool>,
     /// Which icons are in the notification area, in `Button::TRAY_ORDER`.
     shown: Cell<[bool; 4]>,
-    /// The icon resource and tooltip each shown icon has, or is moving to.
-    showing: RefCell<[Option<(u16, String)>; 4]>,
+    showing: RefCell<[Option<Look>; 4]>,
+    /// The image the shell last got for each icon. Kept because it may still
+    /// use it.
+    images: RefCell<[Option<DrawnIcon>; 4]>,
+    /// Width and height of the icons, in pixels.
+    icon_size: Cell<usize>,
     animations: Cell<[Option<Animation>; 4]>,
-    /// The last frame given to the shell for each icon that is moving.
-    frames: RefCell<[Option<DrawnIcon>; 4]>,
     snapshot: RefCell<Snapshot>,
     gate: Cell<SyncGate>,
     /// Set while the icons are being changed; see `window_proc`.
@@ -140,19 +150,17 @@ pub fn run() -> i32 {
 
     let settings = load_settings();
     let watcher = PlaybackWatcher::spawn(hwnd, WM_PLAYBACK_STATE, settings);
-    let icon_size = unsafe { GetSystemMetrics(SM_CXSMICON) };
     let app = Rc::new(App {
         hwnd,
         taskbar_created,
-        icons: load_icons(instance, icon_size),
-        icon_size,
         watcher,
         settings: Cell::new(settings),
         playing: Cell::new(false),
         shown: Cell::new([false; 4]),
         showing: RefCell::default(),
+        images: RefCell::default(),
+        icon_size: Cell::default(),
         animations: Cell::default(),
-        frames: RefCell::default(),
         snapshot: RefCell::default(),
         gate: Cell::default(),
         syncing: Cell::new(false),
@@ -230,17 +238,6 @@ fn load_settings() -> Settings {
     Settings::load(&mut SettingsStore, registry::system_uses_light_theme())
 }
 
-fn load_icons(instance: HINSTANCE, size: i32) -> Vec<(u16, HICON)> {
-    ICON_FILES
-        .iter()
-        .filter(|(id, _)| *id != APP_ICON)
-        .filter_map(|&(id, _)| {
-            let icon = unsafe { LoadIconWithScaleDown(Some(instance), int_resource(id), size, size) };
-            icon.ok().map(|icon| (id, icon))
-        })
-        .collect()
-}
-
 fn message_box(text: &str, error: bool) {
     let text = wide(text);
     let style = if error { MB_OK | MB_ICONERROR } else { MB_OK | MB_ICONINFORMATION };
@@ -276,15 +273,17 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
         }
         WM_PLAYBACK_STATE => app.on_playback_state(),
         WM_SETTINGS_SAVED => app.reload_settings(),
-        WM_TIMER if wparam.0 == RETRY_TIMER => {
+        WM_TIMER if wparam.0 == SYNC_TIMER => {
             unsafe {
-                let _ = KillTimer(Some(hwnd), RETRY_TIMER);
+                let _ = KillTimer(Some(hwnd), SYNC_TIMER);
             }
             app.sync_tray();
         }
         WM_TIMER if wparam.0 == ANIMATION_TIMER => app.show_frames(),
-        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
+        // Moving the taskbar changes the work area, which is a setting.
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_DISPLAYCHANGE | WM_DPICHANGED => {
             theme::update_menus();
+            app.sync_tray_in(DISPLAY_DELAY_MS);
             return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
         }
         WM_ENDSESSION if wparam.0 != 0 => app.remove_icons(),
@@ -407,36 +406,30 @@ impl App {
     /// Moves every animation on, and stops the timer after the last one.
     fn show_frames(&self) {
         let mut moving = false;
-        let mut complete = true;
         self.syncing.set(true);
         for button in Button::TRAY_ORDER {
             let i = button.index();
-            if self.animations.get()[i].is_none() {
+            let Some(animation) = self.animations.get()[i] else { continue };
+            let over = animation.progress(Instant::now()).is_none();
+            if over || !self.shown.get()[i] {
+                self.stop_animation(button);
+            }
+            if !self.shown.get()[i] {
                 continue;
             }
-            let (icon, frame) = self.image(button);
-            if !self.shown.get()[i] {
-                self.stop_animation(button);
-            } else if tray::set_image(self.hwnd, button.tray_id(), icon) {
-                if frame.is_none() {
-                    self.stop_animation(button);
-                }
-                moving |= frame.is_some();
-                self.keep_frame(button, frame);
+            if self.draw(button, |icon| tray::set_image(self.hwnd, button.tray_id(), icon)) {
+                moving |= !over;
             } else {
                 // The retry puts the icon in its resting state.
                 self.stop_animation(button);
                 self.showing.borrow_mut()[i] = None;
-                complete = false;
+                self.sync_tray_in(RETRY_DELAY_MS);
             }
         }
         self.syncing.set(false);
-        unsafe {
-            if !moving {
+        if !moving {
+            unsafe {
                 let _ = KillTimer(Some(self.hwnd), ANIMATION_TIMER);
-            }
-            if !complete {
-                SetTimer(Some(self.hwnd), RETRY_TIMER, RETRY_DELAY_MS, None);
             }
         }
     }
@@ -445,27 +438,21 @@ impl App {
         let mut animations = self.animations.get();
         animations[button.index()] = None;
         self.animations.set(animations);
-        self.keep_frame(button, None);
     }
 
-    /// Replaces the frame kept for an icon once the shell has a newer image.
-    fn keep_frame(&self, button: Button, frame: Option<DrawnIcon>) {
-        self.frames.borrow_mut()[button.index()] = frame;
-    }
-
-    /// What a button looks like at this moment: its icon, or a frame, which has
-    /// to be kept for as long as the shell may use it.
-    fn image(&self, button: Button) -> (HICON, Option<DrawnIcon>) {
+    /// Draws a button the way it looks at this moment and hands it to the shell
+    /// with `send`. Returns false if that failed.
+    fn draw(&self, button: Button, send: impl FnOnce(HICON) -> bool) -> bool {
+        let i = button.index();
+        let t = self.animations.get()[i].and_then(|animation| animation.progress(Instant::now()));
         let (playing, dark) = (self.playing.get(), self.settings.get().dark_icons);
-        let frame = self.animations.get()[button.index()]
-            .and_then(|animation| animation.progress(Instant::now()))
-            .and_then(|t| {
-                DrawnIcon::new(&animation::frame(button, playing, t, self.icon_size as usize, dark))
-            });
-        match frame {
-            Some(frame) => (frame.handle(), Some(frame)),
-            None => (self.icon(model::icon_for(button, playing, dark).0), None),
+        let image = animation::frame(button, playing, t.unwrap_or(1.0), self.icon_size.get(), dark);
+        let Some(icon) = DrawnIcon::new(&image) else { return false };
+        let sent = send(icon.handle());
+        if sent {
+            self.images.borrow_mut()[i] = Some(icon);
         }
+        sent
     }
 
     fn reload_settings(&self) {
@@ -479,7 +466,8 @@ impl App {
     }
 
     fn on_taskbar_created(&self) {
-        // Explorer restarted, and our icons went with it.
+        // Explorer restarted, and our icons went with it. It also says so when
+        // the display scaling changes, with the icons still there.
         self.shown.set([false; 4]);
         self.showing.take();
         theme::update_menus();
@@ -493,9 +481,13 @@ impl App {
         let complete = self.apply_tray();
         self.syncing.set(false);
         if !complete {
-            unsafe {
-                SetTimer(Some(self.hwnd), RETRY_TIMER, RETRY_DELAY_MS, None);
-            }
+            self.sync_tray_in(RETRY_DELAY_MS);
+        }
+    }
+
+    fn sync_tray_in(&self, delay_ms: u32) {
+        unsafe {
+            SetTimer(Some(self.hwnd), SYNC_TIMER, delay_ms, None);
         }
     }
 
@@ -503,6 +495,8 @@ impl App {
     fn apply_tray(&self) -> bool {
         let settings = self.settings.get();
         let playing = self.playing.get();
+        let size = tray::icon_size();
+        self.icon_size.set(size);
         let mut shown = self.shown.get();
         let mut showing = self.showing.take();
         let snapshot = self.snapshot.borrow().clone();
@@ -523,26 +517,22 @@ impl App {
         let mut complete = true;
         for button in Button::TRAY_ORDER {
             let i = button.index();
-            let (resource, tip) = model::icon_for(button, playing, settings.dark_icons);
             if !wanted[i] {
                 continue;
             }
-            let tip = source_tip(button, tip, &snapshot, settings);
+            let tip = source_tip(button, model::tip_for(button, playing), &snapshot, settings);
+            let look = Look { size, dark: settings.dark_icons, tip };
             if changes.add[i] {
-                let (icon, frame) = self.image(button);
-                if !tray::add(self.hwnd, button.tray_id(), icon, &tip) {
+                if !self.draw(button, |icon| tray::add(self.hwnd, button.tray_id(), icon, &look.tip)) {
                     // Add the rest on the retry so they stay in order.
                     complete = false;
                     break;
                 }
-                self.keep_frame(button, frame);
                 shown[i] = true;
-                showing[i] = Some((resource, tip));
-            } else if showing[i].as_ref().is_none_or(|(id, text)| *id != resource || *text != tip) {
-                let (icon, frame) = self.image(button);
-                if tray::modify(self.hwnd, button.tray_id(), icon, &tip) {
-                    self.keep_frame(button, frame);
-                    showing[i] = Some((resource, tip));
+                showing[i] = Some(look);
+            } else if showing[i].as_ref() != Some(&look) {
+                if self.draw(button, |icon| tray::modify(self.hwnd, button.tray_id(), icon, &look.tip)) {
+                    showing[i] = Some(look);
                 } else {
                     complete = false;
                 }
@@ -552,10 +542,6 @@ impl App {
         self.shown.set(shown);
         self.showing.replace(showing);
         complete
-    }
-
-    fn icon(&self, resource: u16) -> HICON {
-        self.icons.iter().find(|(id, _)| *id == resource).map(|&(_, icon)| icon).unwrap_or_default()
     }
 
     fn remove_icons(&self) {
@@ -625,15 +611,5 @@ impl App {
         self.watcher.stop();
         let app = APP.with(|slot| slot.borrow_mut().take());
         drop(app);
-    }
-}
-
-impl Drop for App {
-    fn drop(&mut self) {
-        for &(_, icon) in &self.icons {
-            unsafe {
-                let _ = DestroyIcon(icon);
-            }
-        }
     }
 }

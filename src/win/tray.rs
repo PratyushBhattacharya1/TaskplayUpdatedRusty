@@ -1,13 +1,16 @@
 //! Notification-area ("system tray") icons.
 
 use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromWindow};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
     NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateIconFromResourceEx, DestroyIcon, HICON, LR_DEFAULTCOLOR, WM_APP,
+    CreateIconFromResourceEx, DestroyIcon, FindWindowW, HICON, LR_DEFAULTCOLOR, SM_CXSMICON, WM_APP,
 };
+use windows::core::w;
 
 use super::util::copy_wide;
 
@@ -15,6 +18,19 @@ use super::util::copy_wide;
 /// `NOTIFYICON_VERSION_4`, `lParam` holds the event in its low word and the
 /// icon's ID in its high word, and `wParam` holds the anchor point.
 pub const WM_TRAY_CALLBACK: u32 = WM_APP + 1;
+
+/// The width and height, in pixels, of an icon in the notification area at the
+/// moment. Follows the display scaling of the monitor the taskbar is on, which
+/// `GetSystemMetrics` only looks up once per process.
+pub fn icon_size() -> usize {
+    unsafe {
+        let taskbar = FindWindowW(w!("Shell_TrayWnd"), None).unwrap_or_default();
+        let monitor = MonitorFromWindow(taskbar, MONITOR_DEFAULTTOPRIMARY);
+        let (mut dpi, mut dpi_y) = (96, 96);
+        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
+        GetSystemMetricsForDpi(SM_CXSMICON, dpi).max(1) as usize
+    }
+}
 
 fn data(hwnd: HWND, id: u32, icon: HICON, tip: &str) -> NOTIFYICONDATAW {
     let mut data = NOTIFYICONDATAW {
@@ -119,7 +135,7 @@ fn windows_accepts_drawn_frames_at_their_own_size() {
     use windows::Win32::Graphics::Gdi::{BITMAP, DeleteObject, GetObjectW};
     use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
     for button in Button::TRAY_ORDER {
-        for size in [16, 20, 24, 28, 32, 40, 48] {
+        for size in [12, 16, 20, 24, 28, 32, 40, 48] {
             let icon = DrawnIcon::new(&frame(button, true, 0.5, size, false)).expect("a valid icon");
             let mut info = ICONINFO::default();
             let mut color = BITMAP::default();
