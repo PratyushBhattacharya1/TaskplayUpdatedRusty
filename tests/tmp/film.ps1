@@ -31,7 +31,7 @@ public static class Film {
     using (var strip = new Bitmap(Math.Max(1, frames.Count) * (w * 4 + 4), h * 4)) { using (var g = Graphics.FromImage(strip)) { g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor; g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half; for (int i = 0; i < frames.Count; i++) g.DrawImage(frames[i], i * (w * 4 + 4), 0, w * 4, h * 4); } strip.Save(file); }
     return String.Format("icon {0} at {1},{2} {3}x{4}: {5} shots, {6} distinct images, at ms after click: {7}", icon, r.Left, r.Top, w, h, shots, frames.Count, String.Join(" ", times.ConvertAll(x => Math.Round(x).ToString())));
   }
-  public static void Screen(string file) { var s = System.Drawing.Rectangle.FromLTRB(0, 0, 1024, 768); using (var b = new Bitmap(s.Width, s.Height)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(0, 0, 0, 0, b.Size); b.Save(file); } }
+  public static void Screen(string file) { using (var b = new Bitmap(524, 48)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(500, 720, 0, 0, b.Size); b.Save(file); } }
 }
 '@
 New-Item $Out -ItemType Directory -Force | Out-Null

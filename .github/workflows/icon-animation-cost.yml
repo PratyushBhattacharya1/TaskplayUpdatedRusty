@@ -30,25 +30,30 @@ jobs:
         run: |
           Get-CimInstance Win32_OperatingSystem | Format-List Caption, BuildNumber
           Get-CimInstance Win32_Processor | Format-List Name, NumberOfLogicalProcessors
-          query user; Get-Process explorer -ErrorAction SilentlyContinue | Format-Table Id, SessionId, StartTime
-          if (!(Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer; Start-Sleep 10 }
+          Get-Process explorer | Format-Table Id, SessionId, StartTime
           Set-ItemProperty HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer EnableAutoTray 0 -Type DWord
           Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32")] public static extern bool SystemParametersInfoW(int a, int n, IntPtr v, int f);'
           [W.U]::SystemParametersInfoW(0x1043, 0, [IntPtr]1, 3)
-          foreach ($v in 'old', 'new') { $p = Start-Process exe\$v\Taskplay.exe -PassThru; Start-Sleep 5; $p | Stop-Process; Start-Sleep 1 }
+          .\tests\fixtures\build.ps1
+          $players = 'Alpha', 'Beta' | ForEach-Object { Start-Process target\bench\sources\$_.exe -WindowStyle Hidden -PassThru }
+          Start-Sleep 3
+          foreach ($v in 'old', 'new') { $p = Start-Process exe\$v\Taskplay.exe -PassThru; Start-Sleep 5; "$v exited early: $($p.HasExited)"; $p | Stop-Process; Start-Sleep 1 }
+          $players | Stop-Process -ErrorAction SilentlyContinue
           $icons = 'HKCU:\Control Panel\NotifyIconSettings'
-          if (Test-Path $icons) { Get-ChildItem $icons | Where-Object { $_.GetValue('ExecutablePath') -like '*Taskplay*' } | ForEach-Object { Set-ItemProperty $_.PSPath IsPromoted 1 -Type DWord } }
+          if (Test-Path $icons) { Get-ChildItem $icons | Where-Object { $_.GetValue('ExecutablePath') -like '*Taskplay*' } | ForEach-Object { "promoting $($_.GetValue('UID'))"; Set-ItemProperty $_.PSPath IsPromoted 1 -Type DWord } }
+          $global:LASTEXITCODE = 0
       - name: Measure
         shell: powershell
-        run: .\benchmarks\windows-x64\icon-animation\measure.ps1 -Old exe\old\Taskplay.exe -New exe\new\Taskplay.exe -Out results
+        run: .\benchmarks\windows-x64\icon-animation\measure.ps1 -Old exe\old\Taskplay.exe -New exe\new\Taskplay.exe -Out results; Get-Content results\samples.csv
       - name: Film
         if: always()
         shell: powershell
         run: |
-          try { .\tests\fixtures\build.ps1; $players = 'Alpha', 'Beta' | ForEach-Object { Start-Process target\bench\sources\$_.exe -WindowStyle Hidden -PassThru } } catch { "No test players: $_" }
+          $players = 'Alpha', 'Beta' | ForEach-Object { Start-Process target\bench\sources\$_.exe -WindowStyle Hidden -PassThru }
           Start-Sleep 3
           .\tests\tmp\film.ps1 -Exe (Resolve-Path exe\new\Taskplay.exe) -Out results\film
           $players | Stop-Process -ErrorAction SilentlyContinue
+          Get-ChildItem results\film -File | ForEach-Object { "IMAGE $($_.Name) $([Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)))" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
