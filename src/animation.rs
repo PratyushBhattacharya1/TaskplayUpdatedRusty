@@ -41,7 +41,7 @@ impl Animation {
     /// How much of the animation is done, from 0 to 1, or `None` once it is over.
     pub fn progress(self, now: Instant) -> Option<f32> {
         let elapsed = self.elapsed(now);
-        (elapsed < self.length).then(|| elapsed.as_secs_f32() / self.length.as_secs_f32())
+        (elapsed < self.length).then_some(elapsed.as_secs_f32() / self.length.as_secs_f32())
     }
 
     fn elapsed(self, now: Instant) -> Duration {

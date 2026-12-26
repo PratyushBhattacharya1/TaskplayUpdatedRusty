@@ -77,6 +77,8 @@ public static class Probe {
         }
         return clock.Elapsed.TotalMilliseconds;
     }
+    // Icons in the overflow menu all report the position of the ^ button.
+    public static bool OnTaskbar() { Rect a, b; return IconRect(2, out a) && IconRect(3, out b) && a.Left != b.Left; }
     public static void Click(int icon) { PostMessageW(App(), 0x8001, IntPtr.Zero, (IntPtr)(icon << 16 | 0x0202)); }
 
     // Clicks `icon` (0 for none) and returns the CPU time used meanwhile.
@@ -118,6 +120,7 @@ $rows = try {
             try {
                 $launch = [Probe]::WaitForIcons($clock)
                 Start-Sleep -Milliseconds 2500
+                if (-not [Probe]::OnTaskbar()) { Write-Warning "$($build.Name): the icons are in the overflow menu, where Windows doesn't draw them." }
                 foreach ($step in $steps) {
                     $s = [Probe]::Run($app, $shell, $step.Icon, $Clicks, $GapMs)
                     [pscustomobject]@{
