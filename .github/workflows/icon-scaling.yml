@@ -1,0 +1,55 @@
+# Temporary: checks the icons on real Windows while display scaling changes.
+name: Icon scaling
+on:
+  push:
+    branches: [claude/gracious-keller-fyxjzk]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build
+        run: |
+          $env:CARGO_TARGET_DIR = "$pwd\target"
+          New-Item exe\old, exe\new -ItemType Directory -Force | Out-Null
+          cargo build --locked --release; Copy-Item target\release\Taskplay.exe exe\new
+          git worktree add old 4a4f044
+          Push-Location old; cargo build --locked --release; Pop-Location; Copy-Item target\release\Taskplay.exe exe\old
+          & C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /platform:x64 /out:exe\scale.exe /r:System.Drawing.dll /r:System.Windows.Forms.dll tests\tmp\scale.cs
+          Get-ChildItem exe -Recurse -File | ForEach-Object { "$($_.FullName) $($_.Length)" }
+      - name: Show the icons on the taskbar
+        shell: powershell
+        run: |
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          Set-ItemProperty HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer EnableAutoTray 0 -Type DWord
+          foreach ($v in 'old', 'new') { $p = Start-Process exe\$v\Taskplay.exe -PassThru; Start-Sleep 4; $p | Stop-Process; Start-Sleep 1 }
+          $icons = 'HKCU:\Control Panel\NotifyIconSettings'
+          if (Test-Path $icons) { Get-ChildItem $icons | Where-Object { $_.GetValue('ExecutablePath') -like '*Taskplay*' } | ForEach-Object { Set-ItemProperty $_.PSPath IsPromoted 1 -Type DWord } }
+          Stop-Process -Name explorer -Force; Start-Sleep 8; if (!(Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer; Start-Sleep 8 }
+          $global:LASTEXITCODE = 0
+      - name: Change the scaling
+        shell: powershell
+        run: |
+          foreach ($v in 'old', 'new') { "== $v"; exe\scale.exe scale (Resolve-Path exe\$v\Taskplay.exe) results\$v }
+          exit 0
+      - name: Small taskbar
+        if: always()
+        shell: powershell
+        run: |
+          $k = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+          Set-ItemProperty $k TaskbarSmallIcons 1 -Type DWord; Set-ItemProperty $k IconSizePreference 0 -Type DWord
+          Stop-Process -Name explorer -Force; Start-Sleep 8; if (!(Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer; Start-Sleep 8 }
+          exe\scale.exe small (Resolve-Path exe\new\Taskplay.exe) results\small
+          exit 0
+      - name: Print the images
+        if: always()
+        run: Get-ChildItem results -Recurse -File | ForEach-Object { "IMAGE $($_.Directory.Name)-$($_.Name) $([Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)))" }
