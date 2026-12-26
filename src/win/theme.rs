@@ -15,7 +15,8 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    SystemParametersInfoW,
 };
 use windows::core::{BOOL, PCSTR, w};
 
@@ -80,6 +81,20 @@ fn high_contrast() -> bool {
         )
     };
     ok.is_ok() && info.dwFlags.contains(HCF_HIGHCONTRASTON)
+}
+
+/// Whether Windows' "Animation effects" setting is on.
+pub fn animations_enabled() -> bool {
+    let mut enabled = BOOL::from(true);
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut enabled).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    ok.is_err() || enabled.as_bool()
 }
 
 /// Makes popup menus match the current app mode. Call at start-up and when the

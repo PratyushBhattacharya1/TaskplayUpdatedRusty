@@ -1,12 +1,13 @@
 //! Taskplay: previous, play/pause and next buttons in the Windows notification
 //! area.
 //!
-//! The platform-independent parts ([`settings`], [`model`]) build and are tested
-//! on any OS; everything that talks to Windows is in [`win`].
+//! The platform-independent parts ([`settings`], [`model`], [`animation`]) build
+//! and are tested on any OS; everything that talks to Windows is in [`win`].
 
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 #![cfg_attr(not(windows), allow(dead_code))]
 
+mod animation;
 mod model;
 #[allow(dead_code)]
 mod resources;

@@ -5,7 +5,9 @@ use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
     NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
-use windows::Win32::UI::WindowsAndMessaging::{HICON, WM_APP};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateIconFromResourceEx, DestroyIcon, HICON, LR_DEFAULTCOLOR, WM_APP,
+};
 
 use super::util::copy_wide;
 
@@ -73,6 +75,64 @@ fn registration_requires_version_four_even_after_recovering_a_duplicate() {
 /// Changes an icon's image and tooltip.
 pub fn modify(hwnd: HWND, id: u32, icon: HICON, tip: &str) -> bool {
     unsafe { Shell_NotifyIconW(NIM_MODIFY, &data(hwnd, id, icon, tip)) }.as_bool()
+}
+
+/// Changes only an icon's image, leaving a tooltip that is open alone.
+pub fn set_image(hwnd: HWND, id: u32, icon: HICON) -> bool {
+    let data = NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: id,
+        uFlags: NIF_ICON | NIF_SHOWTIP,
+        hIcon: icon,
+        ..Default::default()
+    };
+    unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool()
+}
+
+/// An icon made while running, destroyed when dropped.
+pub struct DrawnIcon(HICON);
+
+impl DrawnIcon {
+    /// Makes an icon from the contents of an icon resource.
+    pub fn new(image: &[u8]) -> Option<Self> {
+        const VERSION: u32 = 0x0003_0000; // the only one there is
+        unsafe { CreateIconFromResourceEx(image, true, VERSION, 0, 0, LR_DEFAULTCOLOR) }.ok().map(Self)
+    }
+
+    pub fn handle(&self) -> HICON {
+        self.0
+    }
+}
+
+impl Drop for DrawnIcon {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DestroyIcon(self.0);
+        }
+    }
+}
+
+#[test]
+fn windows_accepts_drawn_frames_at_their_own_size() {
+    use crate::{animation::frame, model::Button};
+    use windows::Win32::Graphics::Gdi::{BITMAP, DeleteObject, GetObjectW};
+    use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
+    for button in Button::TRAY_ORDER {
+        for size in [16, 20, 24, 28, 32, 40, 48] {
+            let icon = DrawnIcon::new(&frame(button, true, 0.5, size, false)).expect("a valid icon");
+            let mut info = ICONINFO::default();
+            let mut color = BITMAP::default();
+            unsafe {
+                GetIconInfo(icon.handle(), &mut info).unwrap();
+                let bytes = size_of::<BITMAP>() as i32;
+                assert_eq!(GetObjectW(info.hbmColor.into(), bytes, Some((&raw mut color).cast())), bytes);
+                let _ = DeleteObject(info.hbmColor.into());
+                let _ = DeleteObject(info.hbmMask.into());
+            }
+            assert_eq!((color.bmWidth, color.bmHeight, color.bmBitsPixel), (size as i32, size as i32, 32));
+        }
+    }
 }
 
 pub fn remove(hwnd: HWND, id: u32) {

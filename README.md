@@ -40,6 +40,7 @@ Click **OK** to apply changes immediately. Players that do not report a session 
 | --- | --- |
 | Start Taskplay with Windows | Runs the current executable when you sign in. |
 | Dark taskbar icons | Uses dark icons for a light taskbar. The first run follows your taskbar theme. |
+| Animate icons | Plays a short animation when you click an icon or playback starts or stops. Enabled by default. Icons stay still when Windows' **Animation effects** setting is off. |
 | Show next / previous song button | Controls each skip button independently. |
 | Hide song change buttons while paused | Hides both skip buttons when Taskplay shows Play. |
 | Enable playback state sync | Follows external playback changes. When disabled, Play/Pause clicks and changes of source still update the icon. |
