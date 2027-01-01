@@ -10,9 +10,9 @@ use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, 
 use windows::Win32::Graphics::Gdi::{
     BACKGROUND_MODE, CreateFontIndirectW, CreateSolidBrush, DT_CALCRECT, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE,
     DT_VCENTER, DeleteObject, DrawFocusRect, DrawTextW, FW_SEMIBOLD, FillRect, GetDC, GetMonitorInfoW,
-    GetTextExtentPoint32W, HBRUSH, HDC, HFONT, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-    MonitorFromPoint, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RedrawWindow, ReleaseDC,
-    SelectObject, SetBkColor, SetBkMode, SetTextColor,
+    GetTextExtentPoint32W, HBRUSH, HDC, HFONT, HMONITOR, InvalidateRect, LOGFONTW, MONITOR_DEFAULTTONEAREST,
+    MONITORINFO, MonitorFromPoint, MonitorFromRect, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE,
+    RedrawWindow, ReleaseDC, SelectObject, SetBkColor, SetBkMode, SetTextColor,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
@@ -25,8 +25,7 @@ use windows::Win32::UI::Controls::{
     UDS_SETBUDDYINT, UPDOWN_CLASS,
 };
 use windows::Win32::UI::HiDpi::{
-    AdjustWindowRectExForDpi, GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI,
-    SystemParametersInfoForDpi,
+    AdjustWindowRectExForDpi, GetDpiForMonitor, MDT_EFFECTIVE_DPI, SystemParametersInfoForDpi,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus};
 use windows::Win32::UI::Shell::ShellExecuteW;
@@ -219,8 +218,9 @@ struct Fonts {
 }
 
 impl Fonts {
-    /// The system message font (normally Segoe UI 9pt) at `dpi`.
-    fn create(dpi: u32) -> Fonts {
+    /// The system message font (normally Segoe UI 9pt) at `dpi`. It is larger if
+    /// the text size in Windows' accessibility settings is.
+    fn message(dpi: u32) -> LOGFONTW {
         let mut metrics =
             NONCLIENTMETRICSW { cbSize: size_of::<NONCLIENTMETRICSW>() as u32, ..Default::default() };
         unsafe {
@@ -237,6 +237,11 @@ impl Fonts {
             base.lfHeight = -scale(12, dpi);
             super::util::copy_wide(&mut base.lfFaceName, "Segoe UI");
         }
+        base
+    }
+
+    fn create(dpi: u32) -> Fonts {
+        let base = Fonts::message(dpi);
         let mut bold = base;
         bold.lfWeight = FW_SEMIBOLD.0 as i32;
         let mut link = base;
@@ -295,6 +300,7 @@ struct Window {
     controls: Vec<Control>,
     client_height: i32,
     initial: Settings,
+    /// The DPI of the text. Lower than the monitor's if the window wouldn't fit.
     dpi: Cell<u32>,
     fonts: Cell<Fonts>,
     palette: Cell<Palette>,
@@ -348,18 +354,17 @@ fn create(app: HWND) -> windows::core::Result<()> {
 
     // Open centred on the monitor with the mouse pointer, which is where the
     // notification area was just clicked.
-    let (dpi, work_area) = unsafe {
+    let (monitor_dpi, work_area) = unsafe {
         let mut cursor = POINT::default();
         let _ = GetCursorPos(&mut cursor);
         let monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
         let (mut dpi, mut dpi_y) = (96, 96);
         let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
-        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        let _ = GetMonitorInfoW(monitor, &mut info);
-        (dpi, info.rcWork)
+        (dpi, work_area(monitor))
     };
     let layout = Layout::build();
-    let (width, height) = window_size(layout.y, dpi);
+    let dpi = fitting_dpi(layout.y, monitor_dpi, work_area);
+    let (width, height) = window_size(layout.y, dpi, monitor_dpi);
     let x = work_area.left + (work_area.right - work_area.left - width) / 2;
     let y = work_area.top + (work_area.bottom - work_area.top - height) / 2;
 
@@ -399,7 +404,7 @@ fn create(app: HWND) -> windows::core::Result<()> {
         controls,
         client_height: layout.y,
         initial: Settings::load(&mut SettingsStore, registry::system_uses_light_theme()),
-        dpi: Cell::new(unsafe { GetDpiForWindow(hwnd) }.max(96)),
+        dpi: Cell::new(dpi),
         fonts: Cell::default(),
         palette: Cell::new(Palette::current()),
         brushes: Cell::default(),
@@ -489,13 +494,37 @@ fn create_control(parent: HWND, instance: HINSTANCE, spec: &ControlSpec) -> wind
     Ok(Control { id: spec.id, kind: spec.kind, hwnd, rect: spec.rect })
 }
 
-/// The outer window size for the layout's client area at `dpi`.
-fn window_size(client_height: i32, dpi: u32) -> (i32, i32) {
+fn work_area(monitor: HMONITOR) -> RECT {
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe {
+        let _ = GetMonitorInfoW(monitor, &mut info);
+    }
+    info.rcWork
+}
+
+/// The DPI to lay out the controls for, so that text at `dpi` fits even if it is
+/// enlarged. The layout is made for text that is 12 pixels high at 96 DPI.
+fn layout_dpi(dpi: u32) -> u32 {
+    dpi.max(Fonts::message(dpi).lfHeight.unsigned_abs() * 96 / 12)
+}
+
+/// The outer window size for the layout's client area with text at `dpi`.
+fn window_size(client_height: i32, dpi: u32, monitor_dpi: u32) -> (i32, i32) {
+    let dpi = layout_dpi(dpi);
     let mut rect = RECT { left: 0, top: 0, right: scale(WIDTH, dpi), bottom: scale(client_height, dpi) };
     unsafe {
-        let _ = AdjustWindowRectExForDpi(&mut rect, STYLE, false, EX_STYLE, dpi);
+        let _ = AdjustWindowRectExForDpi(&mut rect, STYLE, false, EX_STYLE, monitor_dpi);
     }
     (rect.right - rect.left, rect.bottom - rect.top)
+}
+
+/// The highest DPI, up to the monitor's, at which the window fits `area`.
+fn fitting_dpi(client_height: i32, monitor_dpi: u32, area: RECT) -> u32 {
+    let fits = |dpi: &u32| {
+        let (width, height) = window_size(client_height, *dpi, monitor_dpi);
+        width <= area.right - area.left && height <= area.bottom - area.top
+    };
+    (1..=monitor_dpi).rev().find(fits).unwrap_or(monitor_dpi)
 }
 
 fn show_error(owner: Option<HWND>, text: &str) {
@@ -613,8 +642,10 @@ impl Window {
             }
             WM_DPICHANGED => {
                 let suggested = unsafe { &*(lparam.0 as *const RECT) };
-                self.dpi.set(hiword(wparam.0));
-                let (width, height) = window_size(self.client_height, self.dpi.get());
+                let monitor_dpi = hiword(wparam.0);
+                let area = work_area(unsafe { MonitorFromRect(suggested, MONITOR_DEFAULTTONEAREST) });
+                self.dpi.set(fitting_dpi(self.client_height, monitor_dpi, area));
+                let (width, height) = window_size(self.client_height, self.dpi.get(), monitor_dpi);
                 unsafe {
                     let _ = SetWindowPos(
                         self.hwnd,
@@ -682,6 +713,7 @@ impl Window {
         }
         self.fonts.replace(fonts).delete();
 
+        let dpi = layout_dpi(dpi);
         for control in self.controls.iter().filter(|c| c.kind != Kind::Spin) {
             let r = control.rect;
             let width = if control.kind == Kind::Link {
@@ -807,15 +839,20 @@ impl Window {
     }
 
     fn ok(&self) {
-        match self.save() {
-            Ok(()) => unsafe {
-                let _ = PostMessageW(Some(self.app), WM_SETTINGS_SAVED, WPARAM(0), LPARAM(0));
-                let _ = DestroyWindow(self.hwnd);
-            },
-            Err(error) => {
-                show_error(Some(self.hwnd), &format!("Taskplay couldn't save its settings.\n\n{error}"))
-            }
+        if let Err(error) = self.save() {
+            show_error(Some(self.hwnd), &format!("Taskplay couldn't save its settings.\n\n{error}"));
+            return;
         }
+        unsafe {
+            let _ = PostMessageW(Some(self.app), WM_SETTINGS_SAVED, WPARAM(0), LPARAM(0));
+        }
+        // Rewritten even if unchanged, so the entry follows the exe if it moved.
+        if let Err(error) = registry::set_start_with_windows(self.checked(ID_START_WITH_WINDOWS)) {
+            let text =
+                "Your settings are saved, but Taskplay couldn't change whether it starts with Windows.";
+            show_error(Some(self.hwnd), &format!("{text}\n\n{error}"));
+        }
+        self.close();
     }
 
     fn close(&self) {
@@ -849,9 +886,7 @@ impl Window {
             show_metadata: self.checked(ID_SHOW_METADATA),
             hide_unsupported: self.checked(ID_HIDE_UNSUPPORTED),
         };
-        settings.save(&mut SettingsStore)?;
-        // Rewritten even if unchanged, so the entry follows the exe if it moved.
-        registry::set_start_with_windows(self.checked(ID_START_WITH_WINDOWS))
+        settings.save(&mut SettingsStore)
     }
 
     fn static_colors(&self, hdc: HDC, control: HWND) -> LRESULT {
@@ -975,5 +1010,23 @@ fn text_width(control: HWND, font: HFONT) -> i32 {
         SelectObject(hdc, old_font);
         ReleaseDC(Some(control), hdc);
         size.cx
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_fits_small_screens_with_high_scaling() {
+        let client_height = Layout::build().y;
+        for (right, bottom, monitor_dpi) in
+            [(1920, 1032, 96), (1920, 984, 192), (1366, 696, 144), (1280, 624, 192)]
+        {
+            let area = RECT { left: 0, top: 0, right, bottom };
+            let dpi = fitting_dpi(client_height, monitor_dpi, area);
+            let (width, height) = window_size(client_height, dpi, monitor_dpi);
+            assert!(width <= right && height <= bottom, "{width}x{height} at {dpi} of {monitor_dpi} DPI");
+        }
     }
 }

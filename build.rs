@@ -36,7 +36,8 @@ fn main() {
     );
     let version_text = env::var("CARGO_PKG_VERSION").unwrap();
 
-    let mut rc = String::new();
+    // The script is UTF-8. rc.exe would read it in the system's code page.
+    let mut rc = String::from("#pragma code_page(65001)\n");
     for (id, file) in resources::ICON_FILES {
         writeln!(rc, "{id} ICON \"{}\"", path(assets.join("icons").join(file))).unwrap();
     }

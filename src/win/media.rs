@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use windows::Foundation::TypedEventHandler;
+use windows::Foundation::{IAsyncOperation, TypedEventHandler};
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession as Session,
     GlobalSystemMediaTransportControlsSessionManager as SessionManager,
@@ -19,8 +19,16 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, VIRTUAL_KEY, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
 };
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows::core::{HSTRING, RuntimeType};
 
 use crate::{model::Button, settings::Settings};
+
+/// How long to wait for an answer. A player that hangs never gives one.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long to wait for both players to report a handoff.
+const HANDOFF_TIMEOUT: Duration = Duration::from_millis(500);
+/// How long a player can take to change tracks before it counts as paused.
+const CHANGING_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Presses and releases the media key for `button`, which Windows hands to
 /// whichever player is in control of media playback.
@@ -131,20 +139,26 @@ impl PlaybackWatcher {
 fn watch(notify: HWND, message: u32, commands: Receiver<Command>, mut settings: Settings, shared: Shared) {
     let initialized = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok();
     let mut sessions = Sessions::default();
+    let mut clicked = false;
     loop {
         let polling = settings.sync_enabled || settings.switching;
-        if polling && initialized {
-            sessions.refresh(settings);
-        } else {
-            sessions.clear();
+        // After a click, wait for the next timed check. The player needs a moment
+        // to react, and its old status would undo the optimistic click.
+        if !clicked {
+            if polling && initialized {
+                sessions.refresh(settings);
+            } else {
+                sessions.clear();
+            }
+            // A repeated status can correct an optimistic click once the sync gate expires.
+            let snapshot = sessions.snapshot();
+            let playing = snapshot.playing;
+            *shared.0.lock().unwrap() = snapshot;
+            if unsafe { PostMessageW(Some(notify), message, WPARAM(playing.into()), LPARAM(0)) }.is_err() {
+                break;
+            }
         }
-        // A repeated status can correct an optimistic click once the sync gate expires.
-        let snapshot = sessions.snapshot();
-        let playing = snapshot.playing;
-        *shared.0.lock().unwrap() = snapshot;
-        if unsafe { PostMessageW(Some(notify), message, WPARAM(playing.into()), LPARAM(0)) }.is_err() {
-            break;
-        }
+        clicked = false;
         let command = if polling {
             match commands.recv_timeout(Duration::from_millis(settings.sync_interval_ms.into())) {
                 Ok(command) => command,
@@ -163,7 +177,10 @@ fn watch(notify: HWND, message: u32, commands: Receiver<Command>, mut settings: 
                 sessions.select(id, settings.handoff);
             }
             Command::Select(id) if settings.switching => sessions.select(id, settings.handoff),
-            Command::Control(button, target) => sessions.control(button, target),
+            Command::Control(button, target) => {
+                sessions.control(button, target);
+                clicked = true;
+            }
             _ => {}
         }
     }
@@ -175,7 +192,9 @@ fn watch(notify: HWND, message: u32, commands: Receiver<Command>, mut settings: 
 
 struct Entry {
     session: Session,
+    app_id: HSTRING,
     source: Source,
+    changing_since: Option<Instant>,
     refresh_label: Option<Instant>,
     pending_title: Option<Receiver<String>>,
     title_changed: Arc<AtomicBool>,
@@ -194,6 +213,34 @@ impl Entry {
             let _ = self.session.RemoveMediaPropertiesChanged(token);
         }
     }
+
+    /// Carries on with the object that Windows replaced the old one with.
+    fn reconnect(&mut self, session: Session) {
+        self.unsubscribe();
+        self.session = session;
+        self.refresh_label = None;
+        self.pending_title = None;
+    }
+}
+
+fn app_id(session: &Session) -> HSTRING {
+    session.SourceAppUserModelId().unwrap_or_default()
+}
+
+/// The position of `id`, if exactly one of `ids` is equal to it.
+fn only<'a>(ids: impl IntoIterator<Item = &'a HSTRING>, id: &HSTRING) -> Option<usize> {
+    let mut found = ids.into_iter().enumerate().filter(|(_, other)| *other == id);
+    let (index, _) = found.next()?;
+    found.next().is_none().then_some(index)
+}
+
+/// Waits for the result, unless that fails or takes too long.
+fn wait<T: RuntimeType + Send>(operation: IAsyncOperation<T>) -> Option<T> {
+    let (tx, rx) = mpsc::channel();
+    let started = operation.when(move |result| {
+        let _ = tx.send(result);
+    });
+    started.ok().and_then(|()| rx.recv_timeout(REPLY_TIMEOUT).ok()?.ok())
 }
 
 fn clean(text: &str) -> String {
@@ -216,10 +263,13 @@ fn app_name(raw: &str) -> String {
 
 impl Entry {
     fn new(session: Session, id: u64) -> Self {
-        let app = app_name(&session.SourceAppUserModelId().unwrap_or_default().to_string_lossy());
+        let app_id = app_id(&session);
+        let app = app_name(&app_id.to_string_lossy());
         Self {
             session,
+            app_id,
             source: Source { id, app, title: String::new(), playing: false, previous: false, next: false },
+            changing_since: None,
             refresh_label: None,
             pending_title: None,
             title_changed: Arc::default(),
@@ -230,7 +280,14 @@ impl Entry {
     fn update(&mut self, settings: Settings, selected: bool) {
         if let Ok(info) = self.session.GetPlaybackInfo() {
             if let Ok(status) = info.PlaybackStatus() {
-                self.source.playing = status == PlaybackStatus::Playing;
+                if status == PlaybackStatus::Changing {
+                    // Some players report this between two tracks. Keep the last state.
+                    let since = self.changing_since.get_or_insert_with(Instant::now);
+                    self.source.playing &= since.elapsed() < CHANGING_TIMEOUT;
+                } else {
+                    self.changing_since = None;
+                    self.source.playing = status == PlaybackStatus::Playing;
+                }
             }
             if selected
                 && settings.hide_unsupported
@@ -292,7 +349,7 @@ impl Entry {
             .GetPlaybackInfo()
             .and_then(|i| i.PlaybackStatus())
             .ok()
-            .map(|s| s == PlaybackStatus::Playing)
+            .map(|s| s == PlaybackStatus::Playing || (s == PlaybackStatus::Changing && self.source.playing))
     }
 
     fn request(&self, action: Action) -> bool {
@@ -300,7 +357,8 @@ impl Entry {
             Action::Pause => self.session.TryPauseAsync(),
             Action::Play => self.session.TryPlayAsync(),
         }
-        .and_then(|op| op.join())
+        .ok()
+        .and_then(wait)
         .unwrap_or(false)
     }
 }
@@ -313,6 +371,8 @@ struct Sessions {
     entries: Vec<Entry>,
     selected: Option<u64>,
     current: Option<u64>,
+    /// Started by a handoff. Shown as playing once, even if it's a bit slow to say so.
+    started: Option<u64>,
 }
 
 impl Sessions {
@@ -328,7 +388,7 @@ impl Sessions {
             if self.next_attempt.is_some_and(|t| Instant::now() < t) {
                 return;
             }
-            self.manager = SessionManager::RequestAsync().and_then(|op| op.join()).ok();
+            self.manager = SessionManager::RequestAsync().ok().and_then(wait);
             self.next_attempt = self.manager.is_none().then(|| Instant::now() + Duration::from_secs(10));
         }
         let Some(manager) = &self.manager else { return };
@@ -337,22 +397,35 @@ impl Sessions {
             return;
         };
         let current = manager.GetCurrentSession().ok();
+        let app_ids: Vec<_> = (&list).into_iter().map(|session| app_id(&session)).collect();
+        let started = self.started.take();
         let mut old = std::mem::take(&mut self.entries);
-        for session in &list {
+        for (session, id) in (&list).into_iter().zip(&app_ids) {
             // COM identity distinguishes sessions even when two tabs share an app ID.
             let mut entry = if let Some(i) = old.iter().position(|e| e.session == session) {
                 old.swap_remove(i)
+            } else if let Some(i) = only(&app_ids, id).and(only(old.iter().map(|e| &e.app_id), id)) {
+                // Windows replaces every object when any session opens or closes.
+                let mut entry = old.swap_remove(i);
+                entry.reconnect(session);
+                entry
             } else {
                 self.next_id += 1;
                 Entry::new(session, self.next_id)
             };
             entry.update(settings, self.selected == Some(entry.source.id));
+            entry.source.playing |= started == Some(entry.source.id);
             self.entries.push(entry);
         }
         // Playing a session can reorder the OS list. Keep cycling order stable.
         self.entries.sort_unstable_by_key(|e| e.source.id);
-        self.current =
-            self.entries.iter().find(|e| Some(&e.session) == current.as_ref()).map(|e| e.source.id);
+        // The current session is always a separate object, so go by app ID. If
+        // several sessions share it, one that is playing is the best guess.
+        self.current = current.and_then(|current| {
+            let id = app_id(&current);
+            let sources = self.entries.iter().filter(|e| e.app_id == id).map(|e| &e.source);
+            sources.min_by_key(|source| !source.playing).map(|source| source.id)
+        });
         if !settings.switching || self.find(self.selected).is_none() {
             self.selected = None;
         }
@@ -387,8 +460,17 @@ impl Sessions {
             && let Some(old) = self.find(previous)
             && old.playing() == Some(true)
             && let Some(playing) = new.playing()
+            && transfer(playing, |action| old.request(action), || new.request(Action::Play))
         {
-            transfer(playing, |action| old.request(action), || new.request(Action::Play));
+            // Until both players report the change, the next switch would
+            // misjudge which of them to pause.
+            let start = Instant::now();
+            while (old.playing() == Some(true) || new.playing() == Some(false))
+                && start.elapsed() < HANDOFF_TIMEOUT
+            {
+                thread::sleep(Duration::from_millis(10));
+            }
+            self.started = id;
         }
         self.selected = id;
     }
@@ -421,7 +503,8 @@ impl Sessions {
             }
             Button::Switch => return,
         };
-        let _ = request.and_then(|op| op.join());
+        // Don't wait: a player that hangs would block every other command.
+        let _ = request.and_then(|op| op.when(|_| ()));
     }
 }
 
@@ -441,10 +524,16 @@ enum Action {
     Play,
 }
 
-fn transfer(already_playing: bool, old: impl Fn(Action) -> bool, start: impl FnOnce() -> bool) {
-    if old(Action::Pause) && !already_playing && !start() {
+/// Returns whether the new source has taken over.
+fn transfer(already_playing: bool, old: impl Fn(Action) -> bool, start: impl FnOnce() -> bool) -> bool {
+    if !old(Action::Pause) {
+        return false;
+    }
+    let playing = already_playing || start();
+    if !playing {
         old(Action::Play);
     }
+    playing
 }
 
 #[cfg(test)]
@@ -462,20 +551,27 @@ mod tests {
     #[test]
     fn failed_transfer_recovers_old_source() {
         let actions = RefCell::new(Vec::new());
-        transfer(
+        assert!(!transfer(
             false,
             |a| {
                 actions.borrow_mut().push(a);
                 true
             },
             || false,
-        );
+        ));
         assert_eq!(*actions.borrow(), [Action::Pause, Action::Play]);
     }
     #[test]
     fn pause_failure_or_active_destination_never_starts_a_second_player() {
-        transfer(false, |_| false, || panic!());
-        transfer(true, |_| true, || panic!());
+        assert!(!transfer(false, |_| false, || panic!()));
+        assert!(transfer(true, |_| true, || panic!()));
+    }
+    #[test]
+    fn replaced_sessions_match_only_by_a_unique_app_id() {
+        let ids = ["a", "b", "a"].map(HSTRING::from);
+        assert_eq!(only(&ids, &"b".into()), Some(1));
+        assert_eq!(only(&ids, &"a".into()), None);
+        assert_eq!(only(&ids, &"c".into()), None);
     }
     #[test]
     fn hidden_metadata_omits_even_cached_titles() {

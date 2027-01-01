@@ -1,0 +1,4 @@
+# Windows doesn't include VCRUNTIME140.dll, so link the C runtime into
+# Taskplay.exe. It wouldn't start on a PC without that file otherwise.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

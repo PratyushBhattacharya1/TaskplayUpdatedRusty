@@ -31,7 +31,7 @@ fn wait_for(test: impl Fn() -> bool, reason: &str) {
 #[test]
 #[ignore = "requires Windows desktop and the two local muted test players"]
 fn live_sources() {
-    let _alpha = Fixture::start("Alpha");
+    let alpha = Fixture::start("Alpha");
     let beta = Fixture::start("Beta");
     thread::sleep(Duration::from_secs(3));
     let settings = Settings { sync_interval_ms: 150, ..Settings::defaults(false) };
@@ -89,6 +89,9 @@ fn live_sources() {
     wait_for(|| watcher.latest().selected.is_some(), "cycle from automatic");
     watcher.select(second);
     wait_for(|| watcher.latest().selected == second, "pin Beta before closure");
+    drop(alpha);
+    wait_for(|| id(a).is_none(), "Alpha should disappear");
+    assert_eq!(watcher.latest().selected, second, "Beta stays pinned when another player closes");
     drop(beta);
     wait_for(|| id(b).is_none() && watcher.latest().selected.is_none(), "return to automatic on removal");
     watcher.stop();
