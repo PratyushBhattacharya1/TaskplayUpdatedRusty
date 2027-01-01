@@ -25,11 +25,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, ChangeWindowMessageFilterEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
     DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics, HICON, KillTimer, MB_ICONERROR,
     MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_SEPARATOR, MF_STRING, MSG, MSGFLT_ALLOW, MessageBoxW,
-    PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SM_MENUDROPALIGNMENT,
+    PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SC_CLOSE, SM_MENUDROPALIGNMENT,
     SetForegroundWindow, SetTimer, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN,
     TPM_RIGHTBUTTON, TrackPopupMenuEx, TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_DESTROY,
     WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_LBUTTONUP, WM_NULL, WM_SETTINGCHANGE,
-    WM_SYSCOLORCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
+    WM_SYSCOLORCHANGE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -41,7 +41,7 @@ use super::tray::{self, DrawnIcon, WM_TRAY_CALLBACK};
 use super::util::{hiword, loword, signed_x, signed_y, wide};
 use crate::animation::{self, Animation};
 use crate::model::{self, Button, SyncGate};
-use crate::settings::Settings;
+use crate::settings::{RawValue, Settings, Store};
 
 const WINDOW_CLASS: PCWSTR = w!("TaskplayTrayWindow");
 const SINGLE_INSTANCE_MUTEX: PCWSTR = w!(r"Local\TaskplayUpdated.SingleInstance");
@@ -53,12 +53,17 @@ pub const WM_SETTINGS_SAVED: u32 = WM_APP + 3;
 
 /// Syncs the icons once more after a delay.
 const SYNC_TIMER: usize = 1;
-/// For icons the shell refused (it may not be ready yet at sign-in).
+/// For icons the shell refused (it may not be ready yet at sign-in), and for
+/// those that are only there to be given a place.
 const RETRY_DELAY_MS: u32 = 2000;
 /// For a change to the displays, so the taskbar can move or resize first.
 const DISPLAY_DELAY_MS: u32 = 500;
 /// Shows the next frame. Only runs while an icon is moving.
 const ANIMATION_TIMER: usize = 2;
+
+/// Names the exe whose icons have been given their places (see `App::placing`).
+/// Windows remembers those by the exe's path.
+const PLACED_VALUE: &str = "IconsPlacedFor";
 
 /// Sent when an icon is selected with the keyboard (Space or Enter).
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
@@ -89,6 +94,9 @@ struct App {
     playing: Cell<bool>,
     /// Which icons are in the notification area, by `Button::index`.
     shown: Cell<[bool; 4]>,
+    /// Set until all media icons have been shown once. Windows puts a new icon
+    /// to the left of the others, so one that starts hidden would end up there.
+    placing: Cell<bool>,
     showing: RefCell<[Option<Look>; 4]>,
     /// The image the shell last got for each icon. Kept because it may still
     /// use it.
@@ -157,6 +165,7 @@ pub fn run() -> i32 {
         settings: Cell::new(settings),
         playing: Cell::new(false),
         shown: Cell::new([false; 4]),
+        placing: Cell::new(SettingsStore.get(PLACED_VALUE) != Some(exe_path())),
         showing: RefCell::default(),
         images: RefCell::default(),
         icon_size: Cell::default(),
@@ -238,6 +247,10 @@ fn load_settings() -> Settings {
     Settings::load(&mut SettingsStore, registry::system_uses_light_theme())
 }
 
+fn exe_path() -> RawValue {
+    RawValue::Text(std::env::current_exe().unwrap_or_default().to_string_lossy().into_owned())
+}
+
 fn message_box(text: &str, error: bool) {
     let text = wide(text);
     let style = if error { MB_OK | MB_ICONERROR } else { MB_OK | MB_ICONINFORMATION };
@@ -277,6 +290,10 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             unsafe {
                 let _ = KillTimer(Some(hwnd), SYNC_TIMER);
             }
+            if app.placing.get() && app.shown.get().starts_with(&[true; 3]) {
+                app.placing.set(false);
+                let _ = SettingsStore.set(PLACED_VALUE, exe_path());
+            }
             app.sync_tray();
         }
         WM_TIMER if wparam.0 == ANIMATION_TIMER => app.show_frames(),
@@ -287,6 +304,9 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             app.sync_tray_in(DISPLAY_DELAY_MS);
             return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
         }
+        // Alt+F4. This window can still have the focus after a menu closes, but
+        // the keys are meant for the window the user sees.
+        WM_SYSCOMMAND if wparam.0 & 0xFFF0 == SC_CLOSE as usize => {}
         WM_ENDSESSION if wparam.0 != 0 => app.remove_icons(),
         WM_DESTROY => {
             app.shut_down();
@@ -371,7 +391,9 @@ impl App {
         }
         let changed_source = snapshot.selected != self.snapshot.borrow().selected;
         let mut gate = if changed_source { SyncGate::default() } else { self.gate.get() };
-        let update = changed_source || gate.accepts_update(settings.sync_enabled, Instant::now());
+        // Without switching, an empty selection says nothing about the player.
+        let update = (changed_source && settings.switching)
+            || gate.accepts_update(settings.sync_enabled, Instant::now());
         self.gate.set(gate);
         let changed_state = update && self.set_playing(snapshot.playing);
         if changed_state || *self.snapshot.borrow() != snapshot {
@@ -481,7 +503,7 @@ impl App {
         self.syncing.set(true);
         let complete = self.apply_tray();
         self.syncing.set(false);
-        if !complete {
+        if !complete || self.placing.get() {
             self.sync_tray_in(RETRY_DELAY_MS);
         }
     }
@@ -503,7 +525,10 @@ impl App {
         let snapshot = self.snapshot.borrow().clone();
         let skips =
             snapshot.sources.iter().find(|s| Some(s.id) == snapshot.selected).map(|s| (s.previous, s.next));
-        let wanted = model::tray_visibility(&settings, playing, snapshot.sources.len(), skips);
+        let mut wanted = model::tray_visibility(&settings, playing, snapshot.sources.len(), skips);
+        if self.placing.get() {
+            wanted[..3].fill(true); // The switch icon belongs to the left of these anyway.
+        }
 
         let mut complete = true;
         for button in Button::TRAY_ORDER {
